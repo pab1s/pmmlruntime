@@ -152,6 +152,28 @@ pub struct Session {
     symbol_names_vec: Vec<String>,
 }
 
+/// Effective outputs for a top-level `MiningModel` with no declared `Output`:
+/// the final segment model's declared outputs, recursing through nested
+/// `Mining` last segments (modelChain final-segment semantics — the last
+/// segment's result is the model result, e.g. gradient-boosting
+/// `probability(event)` declared on the final `Regression` segment). Returns
+/// empty when the final segment model declares none.
+fn effective_mining_outputs(mining: &crate::ir::MiningIr) -> Vec<crate::ir::OutputFieldIr> {
+    let Some(seg) = mining.segmentation.segments.last() else {
+        return Vec::new();
+    };
+    match &*seg.model {
+        crate::ir::ModelIr::Mining(inner) => {
+            if inner.output.is_empty() {
+                effective_mining_outputs(inner)
+            } else {
+                inner.output.clone()
+            }
+        }
+        other => crate::engine::models::mining::model_outputs(other).to_vec(),
+    }
+}
+
 impl Session {
     /// Create a session from PMML XML bytes (cold path).
     ///
@@ -359,7 +381,19 @@ impl Session {
         let output_fields = match &ir.model {
             crate::ir::ModelIr::Tree(t) => t.output.clone(),
             crate::ir::ModelIr::Regression(r) => r.output.clone(),
-            crate::ir::ModelIr::Mining(m) => m.output.clone(),
+            crate::ir::ModelIr::Mining(m) => {
+                if m.output.is_empty() {
+                    // modelChain semantics: an outer MiningModel with no
+                    // declared Output inherits the final segment model's
+                    // declared outputs (see `effective_mining_outputs`), so
+                    // e.g. probability(event) reaches the output row. When
+                    // the outer MiningModel DOES declare outputs they stay
+                    // authoritative.
+                    effective_mining_outputs(m)
+                } else {
+                    m.output.clone()
+                }
+            }
             crate::ir::ModelIr::Scorecard(s) => s.output.clone(),
             crate::ir::ModelIr::Clustering(c) => c.output.clone(),
             crate::ir::ModelIr::NaiveBayes(n) => n.output.clone(),
@@ -661,7 +695,9 @@ impl Session {
                                             output.insert(of.name.clone(), predicted);
                                         }
                                         crate::base::field::ResultFeature::Probability => {
-                                            output.insert(of.name.clone(), Value::Continuous(0.0));
+                                            // Single-table regression has no category
+                                            // distribution: Missing, never 0.0.
+                                            output.insert(of.name.clone(), Value::Missing);
                                         }
                                         _ => {
                                             output.insert(of.name.clone(), predicted);
