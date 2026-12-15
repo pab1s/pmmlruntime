@@ -39,14 +39,18 @@
 
 pub mod arrow;
 pub mod batch;
+pub mod binding;
 pub mod env;
 pub mod input;
+pub mod metadata;
 pub mod options;
 pub mod providers;
 pub mod session;
 
+pub use binding::IoBinding;
 pub use env::PmmlEnv;
-pub use options::{GraphOptimizationLevel, SessionOptions};
+pub use metadata::{ModelMetadata, NodeInfo};
+pub use options::{GraphOptimizationLevel, LogLevel, RunOptions, SessionOptions};
 pub use session::Session;
 
 pub(crate) use session::with_value_buffer;

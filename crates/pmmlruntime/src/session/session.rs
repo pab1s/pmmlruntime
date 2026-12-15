@@ -1,9 +1,12 @@
 use crate::base::error::{PmmlError, Result};
+use crate::base::field::{DataType, OpType, ResultFeature};
 use crate::base::{FieldId, SymbolId, Value};
-use crate::ir::Ir;
+use crate::ir::{Ir, MiningSchemaIr};
 use crate::session::batch::{Batch, BatchCtx, BatchResult};
+use crate::session::binding::IoBinding;
 use crate::session::env::PmmlEnv;
-use crate::session::options::SessionOptions;
+use crate::session::metadata::{ModelMetadata, NodeInfo};
+use crate::session::options::{RunOptions, SessionOptions};
 use crate::session::providers::{CpuProvider, ExecutionProvider};
 use ahash::AHashMap;
 #[allow(unused_imports)]
@@ -244,7 +247,18 @@ impl Session {
     ///
     /// Provider is always the unified `Cpu` (auto serial vs `rayon`).
     fn from_ir(env: PmmlEnv, ir: Ir, options: SessionOptions) -> Result<Self> {
-        let provider: Box<dyn ExecutionProvider> = Box::new(CpuProvider::new());
+        // Validate providers before building anything: only CPU exists today,
+        // unknown names fail loudly instead of silently falling back.
+        for name in &options.providers {
+            if name != "CPU" {
+                return Err(PmmlError::InvalidValue(format!(
+                    "unknown execution provider {name} (available: CPU)"
+                )));
+            }
+        }
+        // Per-session intra-op pool when requested (`0` = global pool).
+        let provider: Box<dyn ExecutionProvider> =
+            Box::new(CpuProvider::with_num_threads(options.intra_op_num_threads)?);
 
         // Build name->FieldId map from Ir field_names (FieldId -> name) — E1: ahash for hot path
         // `AHashMap::get(&str)` is zero-alloc via `Borrow<str>`; no Rodeo needed until Python needs `&str` interning.
@@ -396,6 +410,148 @@ impl Session {
 
     /// Unified scoring — single row, batch, or Arrow. One CPU provider, one method.
     ///
+    /// Delegates to [`run_with`](Self::run_with) with no output filter and
+    /// default [`RunOptions`]; see that method for filtering semantics.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+    /// use pmmlruntime::session::batch::Batch;
+    /// use pmmlruntime::base::Value;
+    /// use std::collections::HashMap;
+    ///
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="x"/></MiningSchema><Node score="a"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// let mut input = HashMap::new();
+    /// input.insert("x".to_string(), Value::Continuous(1.0));
+    /// let out = sess.run(&input as &dyn Batch).unwrap().into_single().unwrap();
+    /// assert!(out.contains_key("predictedValue"));
+    /// ```
+    pub fn run(&self, batch: &dyn Batch) -> Result<BatchResult> {
+        self.run_with(batch, None, &RunOptions::default())
+    }
+
+    /// Scoring with optional output-name filter and per-run options.
+    ///
+    /// Runs the batch exactly like [`run`](Self::run), then — when
+    /// `output_names` is `Some` and non-empty — retains only the requested
+    /// names in each result row. Both `BatchResult::Rows` and
+    /// `BatchResult::Columnar` results are normalized via `into_rows()`
+    /// before filtering, so filtered results are always `Rows`.
+    ///
+    /// `opts` is accepted and carried for diagnostics: `tag` is opaque and
+    /// `log_level` is reserved (no logging subscriber installed yet), so
+    /// neither changes scoring semantics today.
+    ///
+    /// # Parameters
+    ///
+    /// - `batch`: any `&dyn Batch` (single row, row-major, or Arrow columnar).
+    /// - `output_names`: `None` (or empty) = all outputs; otherwise the exact
+    ///   output names to retain per row.
+    /// - `opts`: per-run options (`tag` / `log_level`).
+    ///
+    /// # Errors
+    ///
+    /// - [`PmmlError::InvalidValue`] if a requested output name is not
+    ///   produced by the model (the message lists the unknown name and the
+    ///   available outputs). Validation is against the produced rows, so
+    ///   synthetic row keys such as `predictedValue` and the target field
+    ///   are requestable; for an empty batch it falls back to the declared
+    ///   outputs plus `predictedValue`/target.
+    /// - Propagates scoring errors from [`run`](Self::run)'s core path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, RunOptions, Session, SessionOptions};
+    /// use pmmlruntime::session::batch::Batch;
+    /// use pmmlruntime::base::Value;
+    /// use std::collections::HashMap;
+    ///
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="x"/></MiningSchema><Node score="a"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// let mut input = HashMap::new();
+    /// input.insert("x".to_string(), Value::Continuous(1.0));
+    /// let opts = RunOptions::default().tag("eval");
+    /// let out = sess
+    ///     .run_with(&input as &dyn Batch, Some(&["predictedValue"]), &opts)
+    ///     .unwrap()
+    ///     .into_single()
+    ///     .unwrap();
+    /// assert_eq!(out.len(), 1);
+    /// assert!(sess
+    ///     .run_with(&input as &dyn Batch, Some(&["nope"]), &opts)
+    ///     .is_err());
+    /// ```
+    pub fn run_with(
+        &self,
+        batch: &dyn Batch,
+        output_names: Option<&[&str]>,
+        opts: &RunOptions,
+    ) -> Result<BatchResult> {
+        // `tag` / `log_level` are reserved diagnostics: accepted, stored in
+        // the caller's `opts`, no behavioral effect yet (no subscriber).
+        let _ = opts;
+        let result = self.run_all(batch)?;
+        let Some(names) = output_names.filter(|n| !n.is_empty()) else {
+            return Ok(result);
+        };
+        let rows = result.into_rows();
+        if rows.is_empty() {
+            // Nothing produced to inspect: validate against declared outputs
+            // plus the synthetic row keys the provider always emits.
+            let mut known: Vec<String> = self.outputs().into_iter().map(|o| o.name).collect();
+            if !known.iter().any(|k| k == "predictedValue") {
+                known.push("predictedValue".to_string());
+            }
+            if let Some(target) = &self.target_name {
+                if !known.contains(target) {
+                    known.push(target.clone());
+                }
+            }
+            if let Some(unknown) = names.iter().find(|n| !known.iter().any(|k| k == *n)) {
+                return Err(PmmlError::InvalidValue(format!(
+                    "unknown output name '{unknown}' (available: {})",
+                    known.join(", ")
+                )));
+            }
+            return Ok(BatchResult::Rows(rows));
+        }
+        if let Some(unknown) = names
+            .iter()
+            .find(|name| !rows.iter().any(|row| row.contains_key::<str>(*name)))
+        {
+            let available: std::collections::BTreeSet<&str> = rows
+                .iter()
+                .flat_map(|row| row.keys().map(String::as_str))
+                .collect();
+            let available: Vec<&str> = available.into_iter().collect();
+            return Err(PmmlError::InvalidValue(format!(
+                "unknown output name '{unknown}' (available: {})",
+                available.join(", ")
+            )));
+        }
+        let filtered: Vec<HashMap<String, Value>> = rows
+            .into_iter()
+            .map(|row| {
+                let mut out = HashMap::with_capacity(names.len());
+                for name in names {
+                    if let Some(v) = row.get(*name) {
+                        out.insert((*name).to_string(), *v);
+                    }
+                }
+                out
+            })
+            .collect();
+        Ok(BatchResult::Rows(filtered))
+    }
+
+    /// Shared all-outputs core behind [`run`](Self::run) / [`run_with`](Self::run_with)
+    /// (private; the examples below exercise the public `run` entry point).
+    ///
     /// Accepts any `&dyn Batch`:
     /// - `&HashMap<String, Value>` — single row (1 row)
     /// - `&Vec<HashMap<String, Value>>` / `&[HashMap]` — batch row-major
@@ -438,7 +594,7 @@ impl Session {
     /// let outs = sess.run(&rb as &dyn Batch).unwrap().into_rows();
     /// assert_eq!(outs.len(), 2);
     /// ```
-    pub fn run(&self, batch: &dyn Batch) -> Result<BatchResult> {
+    fn run_all(&self, batch: &dyn Batch) -> Result<BatchResult> {
         if batch.is_empty() {
             return Ok(BatchResult::Rows(Vec::new()));
         }
@@ -705,12 +861,311 @@ impl Session {
             crate::ir::ModelIr::BayesianNetwork(b) => b.mining_schema.active_fields.len(),
         }
     }
+
+    /// Top-level mining schema (every `ModelIr` variant carries one with an
+    /// ordered `active_fields` list, so no per-variant fallback is needed).
+    fn mining_schema(&self) -> &MiningSchemaIr {
+        match &self.ir.model {
+            crate::ir::ModelIr::Tree(t) => &t.mining_schema,
+            crate::ir::ModelIr::Regression(r) => &r.mining_schema,
+            crate::ir::ModelIr::Mining(m) => &m.mining_schema,
+            crate::ir::ModelIr::Scorecard(s) => &s.mining_schema,
+            crate::ir::ModelIr::Clustering(c) => &c.mining_schema,
+            crate::ir::ModelIr::NaiveBayes(n) => &n.mining_schema,
+            crate::ir::ModelIr::NearestNeighbor(n) => &n.mining_schema,
+            crate::ir::ModelIr::SupportVectorMachine(s) => &s.mining_schema,
+            crate::ir::ModelIr::GeneralRegression(g) => &g.mining_schema,
+            crate::ir::ModelIr::Association(a) => &a.mining_schema,
+            crate::ir::ModelIr::RuleSet(r) => &r.mining_schema,
+            crate::ir::ModelIr::NeuralNetwork(n) => &n.mining_schema,
+            crate::ir::ModelIr::AnomalyDetection(a) => &a.mining_schema,
+            crate::ir::ModelIr::Baseline(b) => &b.mining_schema,
+            crate::ir::ModelIr::GaussianProcess(g) => &g.mining_schema,
+            crate::ir::ModelIr::Text(t) => &t.mining_schema,
+            crate::ir::ModelIr::TimeSeries(t) => &t.mining_schema,
+            crate::ir::ModelIr::Sequence(s) => &s.mining_schema,
+            crate::ir::ModelIr::BayesianNetwork(b) => &b.mining_schema,
+        }
+    }
+
+    /// `(name, data_type, op_type)` for a field id, resolved from the mining
+    /// schema metas, then the data dictionary, then derived fields.
+    fn field_types(&self, fid: FieldId) -> Option<(String, DataType, OpType)> {
+        let schema = self.mining_schema();
+        if let Some(m) = schema.field_metas.iter().find(|m| m.field_id == fid) {
+            return Some((m.name.clone(), m.data_type, m.op_type));
+        }
+        if let Some(m) = self.ir.data_dictionary.iter().find(|m| m.field_id == fid) {
+            return Some((m.name.clone(), m.data_type, m.op_type));
+        }
+        if let Some(d) = self.ir.derived_fields.iter().find(|d| d.field_id == fid) {
+            return Some((d.name.clone(), d.data_type, d.op_type));
+        }
+        self.ir
+            .field_names
+            .get(&fid)
+            .map(|name| (name.clone(), DataType::String, OpType::Categorical))
+    }
+
+    /// Target field `(data_type, op_type)` when the mining schema declares one.
+    fn target_field_types(&self) -> Option<(DataType, OpType)> {
+        self.mining_schema()
+            .target_field
+            .and_then(|fid| self.field_types(fid))
+            .map(|(_, dt, op)| (dt, op))
+    }
+
+    /// Ordered external inputs: active `MiningSchema` fields in schema order.
+    ///
+    /// Derived fields are excluded (they are computed from the inputs during
+    /// scoring, never supplied by the caller), so this is the list callers
+    /// must populate — not every name in the data dictionary.
+    ///
+    /// # Returns
+    ///
+    /// One [`NodeInfo`] per active field, in `MiningField` order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="x"/></MiningSchema><Node score="a"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// let inputs = sess.inputs();
+    /// assert_eq!(inputs.len(), 1);
+    /// assert_eq!(inputs[0].name, "x");
+    /// ```
+    pub fn inputs(&self) -> Vec<NodeInfo> {
+        let schema = self.mining_schema();
+        let mut out = Vec::with_capacity(schema.active_fields.len());
+        for fid in &schema.active_fields {
+            // Derived fields are computed internally, never external inputs.
+            if self.ir.derived_fields.iter().any(|d| d.field_id == *fid) {
+                continue;
+            }
+            if let Some((name, data_type, op_type)) = self.field_types(*fid) {
+                out.push(NodeInfo {
+                    name,
+                    data_type,
+                    op_type,
+                });
+            }
+        }
+        out
+    }
+
+    /// Declared outputs from the cached `OutputField`s.
+    ///
+    /// When the model declares no `OutputField`s, falls back to the synthetic
+    /// `predictedValue` row key the provider always emits, typed from the
+    /// target field when resolvable. For declared fields, an undeclared
+    /// `dataType`/`opType` is resolved from the output's target field (or,
+    /// for `predictedValue`-feature outputs, the model target field).
+    ///
+    /// # Returns
+    ///
+    /// One [`NodeInfo`] per declared output (or the `predictedValue` fallback).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="x"/></MiningSchema><Node score="a"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// assert!(sess.outputs().iter().any(|o| o.name == "predictedValue"));
+    /// ```
+    pub fn outputs(&self) -> Vec<NodeInfo> {
+        if self.output_fields.is_empty() {
+            let (data_type, op_type) = self
+                .target_field_types()
+                .unwrap_or((DataType::Double, OpType::Continuous));
+            return vec![NodeInfo {
+                name: "predictedValue".to_string(),
+                data_type,
+                op_type,
+            }];
+        }
+        self.output_fields
+            .iter()
+            .map(|of| {
+                let mut data_type = of.data_type;
+                let mut op_type = of.op_type;
+                if data_type.is_none() || op_type.is_none() {
+                    // Target-field datatype when resolvable: explicit
+                    // targetField, else the model target for predictedValue.
+                    let target_fid = of.target_field.or_else(|| {
+                        if matches!(
+                            of.feature,
+                            ResultFeature::PredictedValue | ResultFeature::PredictedDisplayValue
+                        ) {
+                            self.mining_schema().target_field
+                        } else {
+                            None
+                        }
+                    });
+                    let lookup = target_fid.or(of.field);
+                    if let Some(fid) = lookup {
+                        if let Some((_, td, to)) = self.field_types(fid) {
+                            data_type = data_type.or(Some(td));
+                            op_type = op_type.or(Some(to));
+                        }
+                    }
+                }
+                let (data_type, op_type) = match (data_type, op_type) {
+                    (Some(dt), Some(op)) => (dt, op),
+                    (Some(dt), None) => {
+                        let op =
+                            if matches!(dt, DataType::Double | DataType::Float | DataType::Integer)
+                            {
+                                OpType::Continuous
+                            } else {
+                                OpType::Categorical
+                            };
+                        (dt, op)
+                    }
+                    (None, Some(op)) => (DataType::Double, op),
+                    (None, None) => match of.feature {
+                        // Numeric-valued features.
+                        ResultFeature::Probability
+                        | ResultFeature::Confidence
+                        | ResultFeature::Support
+                        | ResultFeature::Lift
+                        | ResultFeature::Leverage
+                        | ResultFeature::Residual
+                        | ResultFeature::Affinity
+                        | ResultFeature::ClusterAffinity
+                        | ResultFeature::EntityAffinity
+                        | ResultFeature::StandardError
+                        | ResultFeature::StandardDeviation => {
+                            (DataType::Double, OpType::Continuous)
+                        }
+                        // Predicted value takes the target field's type when resolvable.
+                        ResultFeature::PredictedValue | ResultFeature::PredictedDisplayValue => {
+                            self.target_field_types()
+                                .unwrap_or((DataType::Double, OpType::Continuous))
+                        }
+                        _ => (DataType::String, OpType::Categorical),
+                    },
+                };
+                NodeInfo {
+                    name: of.name.clone(),
+                    data_type,
+                    op_type,
+                }
+            })
+            .collect()
+    }
+
+    /// High-level model description (model element, PMML version, producer).
+    ///
+    /// `model_type` is the PMML element name of the lowered variant (e.g.
+    /// `TreeModel`). `Ir` retains neither the document `@version` nor the
+    /// `Header/Application`, so `pmml_version` is `"4.4"` and `producer` is
+    /// `"pmmlruntime"`.
+    ///
+    /// # Returns
+    ///
+    /// [`ModelMetadata`] for this session's model.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="x"/></MiningSchema><Node score="a"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// let meta = sess.model_metadata();
+    /// assert_eq!(meta.model_type, "TreeModel");
+    /// assert_eq!(meta.pmml_version, "4.4");
+    /// assert_eq!(meta.producer, "pmmlruntime");
+    /// ```
+    pub fn model_metadata(&self) -> ModelMetadata {
+        let model_type = match &self.ir.model {
+            crate::ir::ModelIr::Tree(_) => "TreeModel",
+            crate::ir::ModelIr::Regression(_) => "RegressionModel",
+            crate::ir::ModelIr::Mining(_) => "MiningModel",
+            crate::ir::ModelIr::Scorecard(_) => "Scorecard",
+            crate::ir::ModelIr::Clustering(_) => "ClusteringModel",
+            crate::ir::ModelIr::NaiveBayes(_) => "NaiveBayesModel",
+            crate::ir::ModelIr::NearestNeighbor(_) => "NearestNeighborModel",
+            crate::ir::ModelIr::SupportVectorMachine(_) => "SupportVectorMachineModel",
+            crate::ir::ModelIr::GeneralRegression(_) => "GeneralRegressionModel",
+            crate::ir::ModelIr::Association(_) => "AssociationModel",
+            crate::ir::ModelIr::RuleSet(_) => "RuleSetModel",
+            crate::ir::ModelIr::NeuralNetwork(_) => "NeuralNetwork",
+            crate::ir::ModelIr::AnomalyDetection(_) => "AnomalyDetectionModel",
+            crate::ir::ModelIr::Baseline(_) => "BaselineModel",
+            crate::ir::ModelIr::GaussianProcess(_) => "GaussianProcessModel",
+            crate::ir::ModelIr::Text(_) => "TextModel",
+            crate::ir::ModelIr::TimeSeries(_) => "TimeSeriesModel",
+            crate::ir::ModelIr::Sequence(_) => "SequenceModel",
+            crate::ir::ModelIr::BayesianNetwork(_) => "BayesianNetworkModel",
+        };
+        ModelMetadata {
+            model_type: model_type.to_string(),
+            pmml_version: "4.4".to_string(),
+            producer: "pmmlruntime".to_string(),
+        }
+    }
+
+    /// Resolve a [`SymbolId`] to its interned string (reverse of [`symbol_id`](Self::symbol_id)).
+    ///
+    /// # Parameters
+    ///
+    /// - `id`: interned discrete symbol from a [`Value::Discrete`] or [`string_to_value`](Self::string_to_value).
+    ///
+    /// # Returns
+    ///
+    /// `Some(&str)` for a known symbol, `None` for an out-of-range/gap id.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="Species" dataType="string" optype="categorical"><Value value="setosa"/></DataField></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="Species"/></MiningSchema><Node score="setosa"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// let sid = sess.symbol_id("setosa").unwrap();
+    /// assert_eq!(sess.symbol_name(sid), Some("setosa"));
+    /// ```
+    pub fn symbol_name(&self, id: SymbolId) -> Option<&str> {
+        self.symbol_names_vec
+            .get(id.0 as usize)
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+    }
+
+    /// Create an owned [`IoBinding`] for repeated scoring with this session.
+    ///
+    /// The binding does not borrow the session; pass it back to
+    /// [`IoBinding::run`] together with the session.
+    ///
+    /// # Returns
+    ///
+    /// Empty [`IoBinding`] (bind inputs/outputs, then `run`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+    /// let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="x"/></MiningSchema><Node score="a"><True/></Node></TreeModel></PMML>"#;
+    /// let env = PmmlEnv::new();
+    /// let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+    /// let binding = sess.io_binding();
+    /// assert!(binding.get_outputs().is_empty());
+    /// ```
+    pub fn io_binding(&self) -> IoBinding {
+        IoBinding::new()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::base::Value;
+    use crate::base::{DataType, OpType};
     use std::collections::HashMap;
 
     #[test]
@@ -752,5 +1207,226 @@ mod tests {
             .into_single()
             .unwrap();
         assert!(out.contains_key("predictedValue"));
+    }
+
+    fn iris_session() -> Session {
+        let xml = include_bytes!("../../../../bench/pmml/DecisionTreeIris.pmml");
+        let env = PmmlEnv::new();
+        Session::from_bytes(&env, xml, SessionOptions::default()).unwrap()
+    }
+
+    fn iris_row() -> HashMap<String, Value> {
+        let mut input = HashMap::new();
+        input.insert("Petal.Length".to_string(), Value::Continuous(1.4));
+        input.insert("Petal.Width".to_string(), Value::Continuous(0.2));
+        input
+    }
+
+    #[test]
+    fn session_metadata_iris_inputs_exactly_active_fields() {
+        let sess = iris_session();
+        let inputs = sess.inputs();
+        let names: Vec<&str> = inputs.iter().map(|i| i.name.as_str()).collect();
+        // Species is the target, not an input; order follows the MiningSchema.
+        assert_eq!(names, vec!["Petal.Length", "Petal.Width"]);
+        for info in sess.inputs() {
+            assert_eq!(info.data_type, DataType::Double);
+            assert_eq!(info.op_type, OpType::Continuous);
+        }
+
+        let meta = sess.model_metadata();
+        assert_eq!(meta.model_type, "TreeModel");
+        assert_eq!(meta.pmml_version, "4.4");
+        assert_eq!(meta.producer, "pmmlruntime");
+
+        // Declared outputs are the three probability fields (double/continuous).
+        let declared_outputs = sess.outputs();
+        let out_names: Vec<&str> = declared_outputs.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(
+            out_names,
+            vec![
+                "probability(setosa)",
+                "probability(versicolor)",
+                "probability(virginica)"
+            ]
+        );
+        assert!(sess
+            .outputs()
+            .iter()
+            .all(|o| o.data_type == DataType::Double && o.op_type == OpType::Continuous));
+    }
+
+    #[test]
+    fn session_inputs_exclude_derived_fields() {
+        let xml = include_bytes!("../../../../bench/pmml/TransformationDictionaryTest.pmml");
+        let env = PmmlEnv::new();
+        let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+        let inputs = sess.inputs();
+        let names: Vec<&str> = inputs.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Modifier", "StartTime", "State", "Value", "Exponent"]
+        );
+        for derived in ["Shift", "Group", "Power", "SimpleTable", "ComplexTable"] {
+            assert!(
+                !names.contains(&derived),
+                "derived field {derived} must not be an input"
+            );
+        }
+    }
+
+    #[test]
+    fn session_outputs_predicted_value_uses_target_datatype() {
+        // No OutputField dataType declared: predictedValue takes the
+        // categorical string target field's datatype.
+        let xml = br#"<PMML version="4.4"><Header/><DataDictionary><DataField name="Species" dataType="string" optype="categorical"/><DataField name="x" dataType="double" optype="continuous"/></DataDictionary><TreeModel functionName="classification"><MiningSchema><MiningField name="Species" usageType="target"/><MiningField name="x"/></MiningSchema><Output><OutputField name="predictedValue" feature="predictedValue"/></Output><Node score="setosa"><True/></Node></TreeModel></PMML>"#;
+        let env = PmmlEnv::new();
+        let sess = Session::from_bytes(&env, xml, SessionOptions::default()).unwrap();
+        let outs = sess.outputs();
+        assert_eq!(outs.len(), 1);
+        assert_eq!(outs[0].name, "predictedValue");
+        assert_eq!(outs[0].data_type, DataType::String);
+        assert_eq!(outs[0].op_type, OpType::Categorical);
+    }
+
+    #[test]
+    fn session_run_with_filters_single_output() {
+        let sess = iris_session();
+        let input = iris_row();
+        let out = sess
+            .run_with(
+                &input as &dyn crate::session::batch::Batch,
+                Some(&["predictedValue"]),
+                &RunOptions::default(),
+            )
+            .unwrap()
+            .into_single()
+            .unwrap();
+        assert_eq!(out.len(), 1);
+        assert!(matches!(
+            out.get("predictedValue"),
+            Some(Value::Discrete(_))
+        ));
+
+        // None = all outputs (row carries more than the filtered one).
+        let all = sess
+            .run(&input as &dyn crate::session::batch::Batch)
+            .unwrap()
+            .into_single()
+            .unwrap();
+        assert!(all.len() > 1);
+    }
+
+    #[test]
+    fn session_run_with_unknown_output_errors() {
+        let sess = iris_session();
+        let input = iris_row();
+        let err = sess
+            .run_with(
+                &input as &dyn crate::session::batch::Batch,
+                Some(&["nope"]),
+                &RunOptions::default(),
+            )
+            .unwrap_err();
+        assert!(matches!(err, PmmlError::InvalidValue(_)), "{err:?}");
+        assert!(err.to_string().contains("nope"), "{err}");
+
+        // Empty batch: validation falls back to declared outputs.
+        let empty: Vec<HashMap<String, Value>> = Vec::new();
+        let err = sess
+            .run_with(
+                &empty as &dyn crate::session::batch::Batch,
+                Some(&["nope"]),
+                &RunOptions::default(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("nope"), "{err}");
+    }
+
+    #[test]
+    fn session_run_with_columnar_batch_filters() {
+        use arrow::array::Float64Array;
+        use arrow::datatypes::{DataType as ArrowDataType, Field, Schema};
+        use arrow::record_batch::RecordBatch;
+        use std::sync::Arc;
+
+        let sess = iris_session();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("Petal.Length", ArrowDataType::Float64, true),
+            Field::new("Petal.Width", ArrowDataType::Float64, true),
+        ]));
+        let rb = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Float64Array::from(vec![1.4, 6.0])) as _,
+                Arc::new(Float64Array::from(vec![0.2, 2.0])) as _,
+            ],
+        )
+        .unwrap();
+        let rows = sess
+            .run_with(
+                &rb as &dyn crate::session::batch::Batch,
+                Some(&["predictedValue"]),
+                &RunOptions::default(),
+            )
+            .unwrap()
+            .into_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|r| r.len() == 1 && r.contains_key("predictedValue")));
+    }
+
+    #[test]
+    fn session_unknown_provider_rejected() {
+        let xml = include_bytes!("../../../../bench/pmml/DecisionTreeIris.pmml");
+        let env = PmmlEnv::new();
+        let opts = SessionOptions::default().provider("CUDA");
+        // `Session` is not `Debug`, so match instead of `unwrap_err`.
+        let err = match Session::from_bytes(&env, xml, opts) {
+            Ok(_) => panic!("unknown provider must be rejected"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, PmmlError::InvalidValue(_)), "{err:?}");
+        assert!(err.to_string().contains("CUDA"), "{err}");
+        assert!(err.to_string().contains("available: CPU"), "{err}");
+    }
+
+    #[test]
+    fn session_threads_builder_stored_and_scores() {
+        let xml = include_bytes!("../../../../bench/pmml/DecisionTreeIris.pmml");
+        let env = PmmlEnv::new();
+        let opts = SessionOptions::default()
+            .intra_op_num_threads(1)
+            .inter_op_num_threads(4)
+            .config_entry("k", "v");
+        let sess = Session::from_bytes(&env, xml, opts).unwrap();
+        assert_eq!(sess.options.intra_op_num_threads, 1);
+        assert_eq!(sess.options.inter_op_num_threads, 4);
+        assert_eq!(
+            sess.options.config_entries.get("k").map(String::as_str),
+            Some("v")
+        );
+        // Single-thread pool path still scores correctly.
+        let out = sess
+            .run(&iris_row() as &dyn crate::session::batch::Batch)
+            .unwrap()
+            .into_single()
+            .unwrap();
+        assert!(matches!(
+            out.get("predictedValue"),
+            Some(Value::Discrete(_))
+        ));
+    }
+
+    #[test]
+    fn session_symbol_name_roundtrip_via_string_to_value() {
+        let sess = iris_session();
+        let v = sess.string_to_value("Species", "setosa");
+        let Value::Discrete(sid) = v else {
+            panic!("expected Discrete for categorical Species, got {v:?}");
+        };
+        assert_eq!(sess.symbol_name(sid), Some("setosa"));
+        assert_eq!(sess.symbol_name(SymbolId(u32::MAX)), None);
     }
 }
