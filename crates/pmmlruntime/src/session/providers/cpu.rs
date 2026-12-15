@@ -130,6 +130,134 @@ impl CpuProvider {
             m
         })
     }
+
+    /// Evaluate a single row, returning `(predicted, class probabilities)`.
+    ///
+    /// Probabilities are keyed by category `SymbolId` and come from the
+    /// with-probs evaluators for `Tree` (leaf `ScoreDistribution`s),
+    /// `Regression` (multi-table category scores), `Mining` (final-segment /
+    /// combined distribution per `multipleModelMethod`), and
+    /// `GeneralRegression` (softmax). All other model families produce an
+    /// empty map — downstream `probability` outputs then resolve to `Missing`.
+    fn eval_row_with_probs(
+        &self,
+        ir: &Ir,
+        values: &mut [Value],
+    ) -> Result<(Value, HashMap<crate::base::SymbolId, f64>)> {
+        if !ir.symbol_names.is_empty() {
+            crate::engine::transform::vm::vm_set_symbol_map(ir.symbol_names.clone());
+        }
+        if !ir.derived_fields.is_empty() {
+            crate::engine::eval_derived_fields(&ir.derived_fields, values)
+                .map_err(crate::base::error::PmmlError::InvalidValue)?;
+        }
+        let result = match &ir.model {
+            ModelIr::Tree(tree) => {
+                crate::engine::models::tree::evaluate_tree_with_probs(tree, values)
+            }
+            ModelIr::Regression(reg) => {
+                crate::engine::models::regression::evaluate_regression_with_probs(reg, values)
+            }
+            ModelIr::Mining(mining) => {
+                let name_to_id = self.get_or_init_map(ir);
+                crate::engine::models::evaluate_mining_with_probs(
+                    mining,
+                    values,
+                    &ir.field_names,
+                    &ir.symbol_names,
+                    name_to_id,
+                )
+            }
+            ModelIr::Scorecard(sc) => (
+                crate::engine::models::evaluate_scorecard(sc, values),
+                HashMap::new(),
+            ),
+            ModelIr::Clustering(cl) => (
+                crate::engine::models::evaluate_clustering(cl, values),
+                HashMap::new(),
+            ),
+            ModelIr::NaiveBayes(nb) => (
+                crate::engine::models::evaluate_naive_bayes(nb, values),
+                HashMap::new(),
+            ),
+            ModelIr::NearestNeighbor(nn) => (
+                crate::engine::models::evaluate_nearest_neighbor(
+                    nn,
+                    values,
+                    Some(&ir.field_names),
+                    Some(&ir.symbol_names),
+                ),
+                HashMap::new(),
+            ),
+            ModelIr::SupportVectorMachine(svm) => (
+                crate::engine::models::evaluate_support_vector_machine(svm, values),
+                HashMap::new(),
+            ),
+            ModelIr::GeneralRegression(gr) => {
+                let name_to_id = self.get_or_init_map(ir);
+                let (pred, probs_str) =
+                    crate::engine::models::evaluate_general_regression_with_probs(
+                        gr,
+                        values,
+                        &ir.field_names,
+                        &ir.symbol_names,
+                        name_to_id,
+                    );
+                let mut probs = HashMap::with_capacity(probs_str.len());
+                for (name, p) in probs_str {
+                    if let Some((sid, _)) = ir
+                        .symbol_names
+                        .iter()
+                        .find(|(_, s)| s.as_str() == name.as_str())
+                    {
+                        probs.insert(*sid, p);
+                    }
+                }
+                (pred, probs)
+            }
+            ModelIr::NeuralNetwork(nn) => (
+                crate::engine::models::evaluate_neural_network(nn, values),
+                HashMap::new(),
+            ),
+            ModelIr::Association(a) => (
+                crate::engine::models::evaluate_association(a, values),
+                HashMap::new(),
+            ),
+            ModelIr::RuleSet(r) => (
+                crate::engine::models::evaluate_rule_set(r, values),
+                HashMap::new(),
+            ),
+            ModelIr::AnomalyDetection(ad) => (
+                crate::engine::models::evaluate_anomaly_detection(ad, values),
+                HashMap::new(),
+            ),
+            ModelIr::Baseline(b) => (
+                crate::engine::models::evaluate_baseline(b, values),
+                HashMap::new(),
+            ),
+            ModelIr::GaussianProcess(gp) => (
+                crate::engine::models::evaluate_gaussian_process(gp, values),
+                HashMap::new(),
+            ),
+            ModelIr::Text(t) => (
+                crate::engine::models::evaluate_text(t, values, Some(&ir.symbol_names)),
+                HashMap::new(),
+            ),
+            ModelIr::TimeSeries(ts) => (
+                crate::engine::models::evaluate_time_series(ts, values),
+                HashMap::new(),
+            ),
+            ModelIr::Sequence(s) => (
+                crate::engine::models::evaluate_sequence(s, values),
+                HashMap::new(),
+            ),
+            ModelIr::BayesianNetwork(bn) => (
+                crate::engine::models::evaluate_bayesian_network(bn, values),
+                HashMap::new(),
+            ),
+        };
+        Ok(result)
+    }
 }
 
 impl Default for CpuProvider {
@@ -215,18 +343,28 @@ fn eval_batch_impl(
                         }
                         Ok(final_out)
                     } else {
-                        let predicted = provider.eval_row(ir, values)?;
+                        // Probabilities come from the with-probs evaluators
+                        // (Tree leaf distributions, Regression category
+                        // scores, Mining final-segment/combined distribution).
+                        // Models without a distribution yield Missing
+                        // probability outputs — never a 0.0 placeholder.
+                        // Inline construction (rather than
+                        // `build_output_with_context`) preserves the existing
+                        // row keys exactly: predictedValue/target aliases as
+                        // below, every non-probability feature = predicted.
+                        let (predicted, probs) = provider.eval_row_with_probs(ir, values)?;
                         let mut output = HashMap::with_capacity(ctx.output_fields.len().max(1) + 2);
                         if ctx.output_fields.is_empty() {
                             output.insert("predictedValue".to_string(), predicted);
                         } else {
                             for of in ctx.output_fields {
                                 match of.feature {
-                                    ResultFeature::PredictedValue => {
-                                        output.insert(of.name.clone(), predicted);
-                                    }
                                     ResultFeature::Probability => {
-                                        output.insert(of.name.clone(), Value::Continuous(0.0));
+                                        let p = of.value.and_then(|sid| probs.get(&sid));
+                                        output.insert(
+                                            of.name.clone(),
+                                            p.map_or(Value::Missing, |p| Value::Continuous(*p)),
+                                        );
                                     }
                                     _ => {
                                         output.insert(of.name.clone(), predicted);
@@ -314,7 +452,10 @@ fn eval_batch_impl(
                             }
                             Ok(final_out)
                         } else {
-                            let predicted = provider.eval_row(ir, values)?;
+                            // See the serial branch: with-probs evaluation,
+                            // Missing (never 0.0) for absent probabilities,
+                            // existing predictedValue/target aliases preserved.
+                            let (predicted, probs) = provider.eval_row_with_probs(ir, values)?;
                             let mut output =
                                 HashMap::with_capacity(ctx.output_fields.len().max(1) + 2);
                             if ctx.output_fields.is_empty() {
@@ -322,11 +463,12 @@ fn eval_batch_impl(
                             } else {
                                 for of in ctx.output_fields {
                                     match of.feature {
-                                        ResultFeature::PredictedValue => {
-                                            output.insert(of.name.clone(), predicted);
-                                        }
                                         ResultFeature::Probability => {
-                                            output.insert(of.name.clone(), Value::Continuous(0.0));
+                                            let p = of.value.and_then(|sid| probs.get(&sid));
+                                            output.insert(
+                                                of.name.clone(),
+                                                p.map_or(Value::Missing, |p| Value::Continuous(*p)),
+                                            );
                                         }
                                         _ => {
                                             output.insert(of.name.clone(), predicted);
@@ -373,70 +515,7 @@ impl ExecutionProvider for CpuProvider {
 
     /// Evaluate a single row.
     fn eval_row(&self, ir: &Ir, values: &mut [Value]) -> Result<Value> {
-        if !ir.symbol_names.is_empty() {
-            crate::engine::transform::vm::vm_set_symbol_map(ir.symbol_names.clone());
-        }
-        if !ir.derived_fields.is_empty() {
-            crate::engine::eval_derived_fields(&ir.derived_fields, values)
-                .map_err(crate::base::error::PmmlError::InvalidValue)?;
-        }
-        let predicted = match &ir.model {
-            ModelIr::Tree(tree) => crate::engine::models::evaluate_tree(tree, values),
-            ModelIr::Regression(reg) => crate::engine::models::evaluate_regression(reg, values),
-            ModelIr::Mining(mining) => {
-                let name_to_id = self.get_or_init_map(ir);
-                crate::engine::models::evaluate_mining(
-                    mining,
-                    values,
-                    &ir.field_names,
-                    &ir.symbol_names,
-                    name_to_id,
-                )
-            }
-            ModelIr::Scorecard(sc) => crate::engine::models::evaluate_scorecard(sc, values),
-            ModelIr::Clustering(cl) => crate::engine::models::evaluate_clustering(cl, values),
-            ModelIr::NaiveBayes(nb) => crate::engine::models::evaluate_naive_bayes(nb, values),
-            ModelIr::NearestNeighbor(nn) => crate::engine::models::evaluate_nearest_neighbor(
-                nn,
-                values,
-                Some(&ir.field_names),
-                Some(&ir.symbol_names),
-            ),
-            ModelIr::SupportVectorMachine(svm) => {
-                crate::engine::models::evaluate_support_vector_machine(svm, values)
-            }
-            ModelIr::GeneralRegression(gr) => {
-                let name_to_id = self.get_or_init_map(ir);
-                crate::engine::models::evaluate_general_regression(
-                    gr,
-                    values,
-                    &ir.field_names,
-                    &ir.symbol_names,
-                    name_to_id,
-                )
-            }
-            ModelIr::NeuralNetwork(nn) => {
-                crate::engine::models::evaluate_neural_network(nn, values)
-            }
-            ModelIr::Association(a) => crate::engine::models::evaluate_association(a, values),
-            ModelIr::RuleSet(r) => crate::engine::models::evaluate_rule_set(r, values),
-            ModelIr::AnomalyDetection(ad) => {
-                crate::engine::models::evaluate_anomaly_detection(ad, values)
-            }
-            ModelIr::Baseline(b) => crate::engine::models::evaluate_baseline(b, values),
-            ModelIr::GaussianProcess(gp) => {
-                crate::engine::models::evaluate_gaussian_process(gp, values)
-            }
-            ModelIr::Text(t) => {
-                crate::engine::models::evaluate_text(t, values, Some(&ir.symbol_names))
-            }
-            ModelIr::TimeSeries(ts) => crate::engine::models::evaluate_time_series(ts, values),
-            ModelIr::Sequence(s) => crate::engine::models::evaluate_sequence(s, values),
-            ModelIr::BayesianNetwork(bn) => {
-                crate::engine::models::evaluate_bayesian_network(bn, values)
-            }
-        };
-        Ok(predicted)
+        Ok(self.eval_row_with_probs(ir, values)?.0)
     }
 }
 
