@@ -63,7 +63,9 @@ pub mod xml;
 
 // Re-exports for ergonomic `use pmmlruntime::{Session, Value, PmmlEnv}`.
 pub use base::{FieldId, PmmlError, Result, SymbolId, Value};
-pub use session::{PmmlEnv, Session, SessionOptions};
+pub use session::{
+    IoBinding, LogLevel, ModelMetadata, NodeInfo, PmmlEnv, RunOptions, Session, SessionOptions,
+};
 
 /// Crate version (workspace `0.1.0`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
