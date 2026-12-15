@@ -18,8 +18,8 @@
 extern "C" {
 #endif
 
-#define PMML_API_VERSION 1u
-#define PMML_VERSION_STRING "0.1.0" /* sync with Cargo.toml workspace.package.version + VERSION_NUMBER */
+#define PMML_API_VERSION 2u
+#define PMML_VERSION_STRING "0.1.1" /* sync with Cargo.toml workspace.package.version + VERSION_NUMBER */
 
 /* Opaque handles — never dereference in C. Owned by Rust (Arc/Box). */
 typedef struct PmmlEnv PmmlEnv;
@@ -138,8 +138,12 @@ typedef struct PmmlApi {
                             const char* const* input_names, const PmmlValue* flat_values, size_t n_rows, size_t n_cols,
                             /* out */ PmmlValue* out_flat, size_t* out_rows_inout);
 
-    /* Arrow — zero-copy (Arrow C Data Interface). Caller owns input ArrowArray/Schema; callee fills output. */
-    /* v1 contract: not yet implemented — returns PMML_ERR_UNSUPPORTED_MARKUP, use RunBatch; null arg returns PMML_ERR_INVALID_ARGUMENT. */
+    /* Arrow — zero-copy (Arrow C Data Interface). Input array is moved/consumed by the
+       callee (its release callback is cleared); input schema is borrowed. Callee fills
+       output array/schema; caller owns them and must release them when done.
+       Null arg returns PMML_ERR_INVALID_ARGUMENT. Output columns: all session output
+       fields (+ predictedValue when present); Continuous -> Float64, Discrete -> Utf8
+       (resolved via SessionGetSymbolString), Missing -> null. */
     PmmlStatus* (*RunArrow)(PmmlSession* sess, const PmmlRunOptions* run_opts,
                             const struct ArrowArray* input_array, const struct ArrowSchema* input_schema,
                             struct ArrowArray* out_array, struct ArrowSchema* out_schema);
@@ -152,6 +156,8 @@ typedef struct PmmlApi {
                                   const struct ArrowArray* array, const struct ArrowSchema* schema);
     PmmlStatus* (*BindOutput)(PmmlIoBinding* binding, const char* name);
     PmmlStatus* (*RunWithBinding)(PmmlSession* sess, const PmmlRunOptions* run_opts, PmmlIoBinding* binding);
+    /* CopyBindingOutputsToCpu: writes bound outputs row-major (rows x n_bound) into out_flat.
+       *out_count is capacity in cells on entry and rows*n_bound on success. */
     PmmlStatus* (*CopyBindingOutputsToCpu)(PmmlIoBinding* binding, PmmlValue* out_flat, size_t* out_count);
 
     /* RunOptions per invocation (ORT RunOptions analogue) */
@@ -160,9 +166,30 @@ typedef struct PmmlApi {
     PmmlStatus* (*SetRunTag)(PmmlRunOptions* opts, const char* tag);
     PmmlStatus* (*SetRunLogLevel)(PmmlRunOptions* opts, PmmlLogLevel level);
 
+    /* --- v2 (append-only; v1 header clients read only the prefix above) --- */
+
+    /* RunBatchEx: multi-output batch. flat_values is row-major n_rows x n_cols
+       (n_in must equal n_cols). Rows are filtered to out_names (NULL/0 out_names
+       means all session outputs) and written row-major rows x n_out into out_flat.
+       *out_cells_inout is the capacity in cells on entry and rows*n_out on success;
+       too-small capacity returns PMML_ERR_INVALID_ARGUMENT without writing. */
+    PmmlStatus* (*RunBatchEx)(PmmlSession* sess, const PmmlRunOptions* run_opts,
+                              const char* const* in_names, size_t n_in,
+                              const PmmlValue* flat_values, size_t n_rows, size_t n_cols,
+                              const char* const* out_names, size_t n_out,
+                              PmmlValue* out_flat, size_t* out_cells_inout);
+
+    /* SessionGetSymbolString: resolve a discrete SymbolId to its string.
+       The returned pointer is owned by the session — do not free.
+       Out-of-range symbol returns PMML_ERR_INVALID_ARGUMENT and sets *out to NULL. */
+    PmmlStatus* (*SessionGetSymbolString)(const PmmlSession* sess, uint32_t symbol, const char** out);
+
 } PmmlApi;
 
-/* Get the Api table — like OrtGetApiBase()->GetApi(version). Returns NULL if version unsupported. */
+/* Get the Api table — like OrtGetApiBase()->GetApi(version). Returns NULL if version unsupported.
+   PmmlGetApi(1) and PmmlGetApi(2) both return a table (the table's version field matches the
+   request); other versions return NULL. Clients compiled against the v1 header must only read
+   the v1 prefix fields — the v2 slots above were appended at the end of the struct. */
 const PmmlApi* PmmlGetApi(uint32_t version);
 
 /* ---------- Deprecated shims (PmmlCreateEnv etc.) — kept for 0.1 compat, call PmmlGetApi internally ---------- */

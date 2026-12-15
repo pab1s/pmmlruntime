@@ -4,6 +4,15 @@
 //! All language bindings (java/python/javascript) call through it.
 //! Old `PmmlCreateEnv` shims kept for 0.1 compat.
 //!
+//! # Versioning (append-only)
+//!
+//! `PmmlApi` v1 layout is frozen: new slots are appended at the end of the
+//! struct. `PmmlGetApi(1)` and `PmmlGetApi(2)` both return a table; the
+//! `version` field matches the requested version (`1` or `2`), other
+//! versions return `NULL`. Clients compiled against the v1 header must only
+//! read the v1 prefix fields; v2 clients (header `PMML_API_VERSION == 2u`)
+//! may also read the appended `RunBatchEx`/`SessionGetSymbolString` slots.
+//!
 //! Handles are opaque: `*mut PmmlEnv` is actually `Box<EnvHandle>` etc.
 //! Status is heap-allocated `PmmlStatus` — NULL means OK (OrtStatus pattern).
 //!
@@ -329,6 +338,10 @@ struct SessionHandle {
     output_names: Vec<CString>,
     output_ptrs: Vec<*const c_char>,
     model_type: CString,
+    // Dense `SymbolId.0 -> CString` cache for `SessionGetSymbolString`
+    // (owned by the session; returned pointers remain valid until release).
+    symbol_names: Vec<CString>,
+    symbol_ptrs: Vec<*const c_char>,
 }
 
 struct SessionOptionsHandle {
@@ -355,6 +368,11 @@ impl Default for SessionOptionsHandle {
 
 impl SessionOptionsHandle {
     fn to_rust(&self) -> SessionOptions {
+        // INTEGRATION-TODO (Phase 1 frozen contract): once core
+        // `SessionOptions` gains `intra_op_num_threads`,
+        // `inter_op_num_threads`, `providers`, and `config_entries`,
+        // carry this handle's stored values into them here. Today the
+        // core struct only has `graph_optimization_level`.
         let lvl = match self.graph_level {
             PmmlGraphOptimizationLevel::DisableAll => {
                 crate::session::GraphOptimizationLevel::DisableAll
@@ -382,6 +400,10 @@ struct IoBindingHandle {
     inputs: HashMap<String, Value>,
     outputs: Vec<String>,
     last: Option<Vec<HashMap<String, Value>>>,
+    // Whole-batch Arrow input bound via `BindInputArrow`. When present,
+    // `RunWithBinding` scores this batch instead of the single-row
+    // `inputs` map.
+    arrow_batch: Option<arrow::record_batch::RecordBatch>,
 }
 
 struct StatusHandle {
@@ -436,9 +458,25 @@ pub struct ArrowSchema {
 /// Versioned function table returned by [`PmmlGetApi`].
 ///
 /// Mirrors `OrtApi` — callers fetch `&PmmlApi` once and call through it.
-/// `version == 1` is the only stable version; future versions add fields
-/// at the end. All function pointers are `Option` so a newer caller can
-/// detect missing slot as `None`.
+/// V1 layout is frozen; fields are only ever appended at the end (`version`
+/// is `1` for [`PmmlGetApi`]`(1)` clients, `2` for v2). All function pointers
+/// are `Option` so a newer caller can detect missing slot as `None`.
+/// Function type for the v2 `RunBatchEx` table slot (kept as an alias so
+/// the `PmmlApi` field stays readable).
+type RunBatchExFn = unsafe extern "C" fn(
+    *mut PmmlSession,
+    *const PmmlRunOptions,
+    *const *const c_char,
+    usize,
+    *const PmmlValue,
+    usize,
+    usize,
+    *const *const c_char,
+    usize,
+    *mut PmmlValue,
+    *mut usize,
+) -> *mut PmmlStatus;
+
 #[repr(C)]
 pub struct PmmlApi {
     pub version: u32,
@@ -598,6 +636,18 @@ pub struct PmmlApi {
         Option<unsafe extern "C" fn(*mut PmmlRunOptions, *const c_char) -> *mut PmmlStatus>,
     pub SetRunLogLevel:
         Option<unsafe extern "C" fn(*mut PmmlRunOptions, PmmlLogLevel) -> *mut PmmlStatus>,
+
+    // --- v2 additions (append-only; v1 prefix above is frozen) ---
+    /// Multi-output batch run: row-major `n_rows x n_cols` inputs filtered
+    /// to `out_names`, written row-major `rows x n_out` into `out_flat`.
+    /// `out_cells_inout` is the capacity in cells on entry and
+    /// `rows * n_out` on success.
+    pub RunBatchEx: Option<RunBatchExFn>,
+    /// Resolve a `SymbolId` to its string. The returned pointer is owned by
+    /// the session and must not be freed.
+    pub SessionGetSymbolString: Option<
+        unsafe extern "C" fn(*const PmmlSession, u32, *mut *const c_char) -> *mut PmmlStatus,
+    >,
 }
 
 // ---------------------------------------------------------------------------
@@ -734,7 +784,11 @@ unsafe extern "C" fn api_AppendExecutionProvider(
     let n = unsafe { CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned();
-    // only CPU is supported; others are stored but ignored (future plugin EPs)
+    // Only the CPU provider exists today; fail loudly on typos instead of
+    // silently falling back (ORT fails loudly too).
+    if n != "CPU" {
+        return status_invalid_arg(format!("unknown execution provider '{n}' (available: CPU)"));
+    }
     let mut map = HashMap::new();
     if !keys.is_null() && !values.is_null() {
         for i in 0..count {
@@ -756,6 +810,9 @@ unsafe extern "C" fn api_AppendExecutionProvider(
 }
 
 fn build_session_handle(session: Session) -> SessionHandle {
+    // INTEGRATION-TODO (Phase 1 frozen contract): repoint the input/output
+    // name lists below at `Session::inputs()` / `Session::outputs()` once
+    // they land. Until then this reaches into `session.ir` directly.
     // Cache input/output names as CStrings for stable pointers
     // Input names: active fields from model; fallback to field_names if unknown
     let input_names: Vec<String> = {
@@ -825,6 +882,34 @@ fn build_session_handle(session: Session) -> SessionHandle {
         crate::ir::ModelIr::Sequence(_) => "SequenceModel",
         crate::ir::ModelIr::BayesianNetwork(_) => "BayesianNetworkModel",
     };
+    // Dense `SymbolId -> CString` cache for `SessionGetSymbolString`.
+    // INTEGRATION-TODO (Phase 1): repoint at `session.symbol_name(SymbolId)`
+    // once it lands; until then read `session.ir.symbol_names`.
+    let symbol_cstr: Vec<CString> = {
+        let max_id = session
+            .ir
+            .symbol_names
+            .keys()
+            .map(|sid| sid.0)
+            .max()
+            .unwrap_or(0);
+        let mut dense: Vec<CString> = Vec::with_capacity(
+            usize::try_from(max_id).unwrap_or(0) + usize::from(!session.ir.symbol_names.is_empty()),
+        );
+        if !session.ir.symbol_names.is_empty() {
+            for id in 0..=max_id {
+                let s = session
+                    .ir
+                    .symbol_names
+                    .get(&SymbolId(id))
+                    .cloned()
+                    .unwrap_or_default();
+                dense.push(CString::new(s).unwrap_or_default());
+            }
+        }
+        dense
+    };
+    let symbol_ptrs: Vec<*const c_char> = symbol_cstr.iter().map(|c| c.as_ptr()).collect();
     SessionHandle {
         session,
         input_names: input_cstr,
@@ -832,6 +917,8 @@ fn build_session_handle(session: Session) -> SessionHandle {
         output_names: output_cstr,
         output_ptrs,
         model_type: CString::new(model_type).unwrap(),
+        symbol_names: symbol_cstr,
+        symbol_ptrs,
     }
 }
 
@@ -1143,26 +1230,293 @@ unsafe extern "C" fn api_RunBatch(
     ptr::null_mut()
 }
 
-unsafe extern "C" fn api_RunArrow(
-    _sess: *mut PmmlSession,
+unsafe extern "C" fn api_RunBatchEx(
+    sess: *mut PmmlSession,
     _run_opts: *const PmmlRunOptions,
-    _in_array: *const ArrowArray,
-    _in_schema: *const ArrowSchema,
-    _out_array: *mut ArrowArray,
-    _out_schema: *mut ArrowSchema,
+    in_names: *const *const c_char,
+    n_in: usize,
+    flat_values: *const PmmlValue,
+    n_rows: usize,
+    n_cols: usize,
+    out_names: *const *const c_char,
+    n_out: usize,
+    out_flat: *mut PmmlValue,
+    out_cells_inout: *mut usize,
 ) -> *mut PmmlStatus {
-    if _sess.is_null()
-        || _in_array.is_null()
-        || _in_schema.is_null()
-        || _out_array.is_null()
-        || _out_schema.is_null()
+    if sess.is_null() || out_cells_inout.is_null() {
+        return status_invalid_arg("RunBatchEx: null sess/out_cells");
+    }
+    if n_in != n_cols {
+        return status_invalid_arg("RunBatchEx: n_in must equal n_cols");
+    }
+    if n_cols > 0 && (in_names.is_null() || flat_values.is_null()) {
+        return status_invalid_arg("RunBatchEx: input null but n_cols>0");
+    }
+    if n_rows > 0 && n_cols > 0 && flat_values.is_null() {
+        return status_invalid_arg("RunBatchEx: flat_values null");
+    }
+    let h = unsafe { &mut *(sess as *mut SessionHandle) };
+    // Resolve effective output names: caller list, else session outputs.
+    let eff_out: Vec<String> = if !out_names.is_null() && n_out > 0 {
+        let mut v = Vec::with_capacity(n_out);
+        for i in 0..n_out {
+            let p = unsafe { *out_names.add(i) };
+            if p.is_null() {
+                return status_invalid_arg("RunBatchEx: out_names entry null");
+            }
+            v.push(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned());
+        }
+        v
+    } else {
+        h.output_names
+            .iter()
+            .map(|c| c.to_string_lossy().into_owned())
+            .collect()
+    };
+    let needed = match n_rows.checked_mul(eff_out.len()) {
+        Some(n) => n,
+        None => return status_invalid_arg("RunBatchEx: cell count overflow"),
+    };
+    let capacity = unsafe { *out_cells_inout };
+    if capacity < needed {
+        return status_invalid_arg(format!(
+            "RunBatchEx: out buffer too small (capacity {capacity} cells, need {needed})"
+        ));
+    }
+    if needed > 0 && out_flat.is_null() {
+        return status_invalid_arg("RunBatchEx: out_flat null");
+    }
+    if n_rows == 0 || eff_out.is_empty() {
+        unsafe { *out_cells_inout = 0 };
+        return ptr::null_mut();
+    }
+    let mut names: Vec<String> = Vec::with_capacity(n_cols);
+    for i in 0..n_cols {
+        let p = unsafe { *in_names.add(i) };
+        if p.is_null() {
+            return status_invalid_arg("RunBatchEx: in_names entry null");
+        }
+        names.push(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned());
+    }
+    let mut batch: Vec<HashMap<String, Value>> = Vec::with_capacity(n_rows);
+    for r in 0..n_rows {
+        let mut m = HashMap::new();
+        for (c, name) in names.iter().enumerate() {
+            let pv = unsafe { *flat_values.add(r * n_cols + c) };
+            m.insert(name.clone(), pmml_value_to_value(pv));
+        }
+        batch.push(m);
+    }
+    let result = match h.session.run(&batch as &dyn crate::session::batch::Batch) {
+        Ok(r) => r,
+        Err(e) => return status_from_error(e),
+    };
+    let rows = result.into_rows();
+    let n_out_eff = eff_out.len();
+    for (r, row) in rows.iter().enumerate() {
+        for (c, name) in eff_out.iter().enumerate() {
+            let v = row.get(name).copied().unwrap_or(Value::Missing);
+            unsafe { *out_flat.add(r * n_out_eff + c) = value_to_pmml_value(v) };
+        }
+    }
+    unsafe { *out_cells_inout = rows.len() * n_out_eff };
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn api_SessionGetSymbolString(
+    sess: *const PmmlSession,
+    symbol: u32,
+    out: *mut *const c_char,
+) -> *mut PmmlStatus {
+    if sess.is_null() || out.is_null() {
+        return status_invalid_arg("SessionGetSymbolString: null");
+    }
+    let h = unsafe { &*(sess as *const SessionHandle) };
+    let idx = symbol as usize;
+    if idx >= h.symbol_ptrs.len() {
+        unsafe { *out = ptr::null() };
+        return status_invalid_arg(format!(
+            "SessionGetSymbolString: symbol {symbol} out of range"
+        ));
+    }
+    unsafe { *out = h.symbol_ptrs[idx] };
+    ptr::null_mut()
+}
+
+// ---------------------------------------------------------------------------
+// Arrow C Data Interface helpers (arrow-rs `ffi` feature)
+// ---------------------------------------------------------------------------
+
+/// Import a `RecordBatch` from C Data Interface pointers.
+///
+/// The array struct is *moved* out of the caller's storage (per the C Data
+/// Interface move semantics, the caller's `release` is set to `NULL`); the
+/// schema is only borrowed. The import is wrapped in `catch_unwind` so a
+/// malformed producer struct surfaces as an error string instead of
+/// unwinding across the C boundary.
+///
+/// # Errors
+///
+/// Returns `Err(String)` on any import failure (non-struct input, schema
+/// mismatch, malformed buffers).
+fn import_record_batch(
+    array: *const ArrowArray,
+    schema: *const ArrowSchema,
+) -> Result<arrow::record_batch::RecordBatch, String> {
+    use arrow::datatypes::Schema;
+    use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || -> Result<arrow::record_batch::RecordBatch, String> {
+            // SAFETY: caller guarantees `array` points at a valid, movable
+            // `FFI_ArrowArray` and `schema` at a valid `FFI_ArrowSchema`.
+            let ffi_array = unsafe { FFI_ArrowArray::from_raw(array as *mut FFI_ArrowArray) };
+            let schema_ref = unsafe { &*(schema as *const FFI_ArrowSchema) };
+            let mut data = unsafe { arrow::ffi::from_ffi(ffi_array, schema_ref) }
+                .map_err(|e| e.to_string())?;
+            if !matches!(data.data_type(), arrow::datatypes::DataType::Struct(_)) {
+                return Err("expected Struct (RecordBatch) input".to_string());
+            }
+            let row_count = data.len();
+            // StructArray does not embed schema metadata; take the schema from
+            // the producer struct verbatim.
+            let out_schema =
+                std::sync::Arc::new(Schema::try_from(schema_ref).map_err(|e| e.to_string())?);
+            data.align_buffers();
+            let array = arrow::array::StructArray::from(data);
+            let (_fields, columns, nulls) = array.into_parts();
+            if nulls.is_some_and(|n| n.null_count() > 0) {
+                return Err("nullable Struct input is not a RecordBatch".to_string());
+            }
+            let options =
+                arrow::record_batch::RecordBatchOptions::default().with_row_count(Some(row_count));
+            arrow::record_batch::RecordBatch::try_new_with_options(out_schema, columns, &options)
+                .map_err(|e| e.to_string())
+        },
+    ));
+    match caught {
+        Ok(r) => r,
+        Err(_) => Err("malformed Arrow C Data Interface input".to_string()),
+    }
+}
+
+/// Export a `RecordBatch` into caller-provided C Data Interface structs.
+///
+/// Ownership of the written structs (including their `release` callbacks)
+/// transfers to the caller, who must release them when done.
+///
+/// # Errors
+///
+/// Returns `Err(String)` if the schema/array cannot be exported.
+fn export_record_batch(
+    batch: &arrow::record_batch::RecordBatch,
+    out_array: *mut ArrowArray,
+    out_schema: *mut ArrowSchema,
+) -> Result<(), String> {
+    use arrow::array::{Array, StructArray};
+    use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
+    let struct_array = StructArray::from(batch.clone());
+    let data = struct_array.to_data();
+    let ffi_array = FFI_ArrowArray::new(&data);
+    let ffi_schema =
+        FFI_ArrowSchema::try_from(batch.schema().as_ref()).map_err(|e| e.to_string())?;
+    // SAFETY: caller guarantees both out-pointers are valid, writable,
+    // properly aligned C Data Interface structs. Ownership moves into them.
+    unsafe {
+        ptr::write(out_array as *mut FFI_ArrowArray, ffi_array);
+        ptr::write(out_schema as *mut FFI_ArrowSchema, ffi_schema);
+    }
+    Ok(())
+}
+
+/// Build the Arrow output batch for `RunArrow`: one column per session
+/// output field (plus `predictedValue` when present in the rows but not a
+/// declared output). `Continuous` -> `Float64`, `Discrete` -> `Utf8`
+/// (resolved via the IR symbol table), `Missing` -> null.
+///
+/// # Errors
+///
+/// Returns `Err(String)` if the batch cannot be constructed.
+fn rows_to_record_batch(
+    rows: &[HashMap<String, Value>],
+    h: &SessionHandle,
+) -> Result<arrow::record_batch::RecordBatch, String> {
+    let mut columns: Vec<String> = h
+        .output_names
+        .iter()
+        .map(|c| c.to_string_lossy().into_owned())
+        .collect();
+    let has_predicted = rows.iter().any(|r| r.contains_key("predictedValue"));
+    if has_predicted && !columns.iter().any(|c| c == "predictedValue") {
+        columns.push("predictedValue".to_string());
+    }
+    if columns.is_empty() {
+        columns.push("predictedValue".to_string());
+    }
+    let fields: Vec<arrow::datatypes::Field> = columns
+        .iter()
+        .map(|name| {
+            let is_discrete = rows
+                .iter()
+                .any(|r| matches!(r.get(name), Some(Value::Discrete(_))));
+            arrow::datatypes::Field::new(
+                name.clone(),
+                if is_discrete {
+                    arrow::datatypes::DataType::Utf8
+                } else {
+                    arrow::datatypes::DataType::Float64
+                },
+                true,
+            )
+        })
+        .collect();
+    let schema = std::sync::Arc::new(arrow::datatypes::Schema::new(fields));
+    // INTEGRATION-TODO (Phase 1): repoint discrete resolution at
+    // `session.symbol_name(SymbolId)` once it lands.
+    crate::session::arrow::value_maps_to_record_batch(
+        rows,
+        schema,
+        Some(&h.session.ir.symbol_names),
+    )
+}
+
+unsafe extern "C" fn api_RunArrow(
+    sess: *mut PmmlSession,
+    _run_opts: *const PmmlRunOptions,
+    in_array: *const ArrowArray,
+    in_schema: *const ArrowSchema,
+    out_array: *mut ArrowArray,
+    out_schema: *mut ArrowSchema,
+) -> *mut PmmlStatus {
+    if sess.is_null()
+        || in_array.is_null()
+        || in_schema.is_null()
+        || out_array.is_null()
+        || out_schema.is_null()
     {
         return status_invalid_arg("RunArrow: null arg");
     }
-    make_status(
-        PmmlErrorCode::UnsupportedMarkup,
-        "RunArrow: Arrow columnar not yet in v1, use RunBatch",
-    )
+    let h = unsafe { &*(sess as *const SessionHandle) };
+    let input = match import_record_batch(in_array, in_schema) {
+        Ok(b) => b,
+        Err(e) => return status_invalid_arg(format!("RunArrow: {e}")),
+    };
+    // INTEGRATION-TODO (Phase 1): use `run_with` + core `RunOptions` once
+    // they land; direct `Session::run` until then.
+    let result = match h.session.run(&input as &dyn crate::session::batch::Batch) {
+        Ok(r) => r,
+        Err(e) => return status_from_error(e),
+    };
+    let rows = result.into_rows();
+    let out_batch = match rows_to_record_batch(&rows, h) {
+        Ok(b) => b,
+        Err(e) => {
+            return make_status(PmmlErrorCode::InvalidValue, format!("RunArrow: {e}"));
+        }
+    };
+    match export_record_batch(&out_batch, out_array, out_schema) {
+        Ok(()) => ptr::null_mut(),
+        Err(e) => make_status(PmmlErrorCode::InvalidValue, format!("RunArrow export: {e}")),
+    }
 }
 
 unsafe extern "C" fn api_CreateIoBinding(
@@ -1176,6 +1530,7 @@ unsafe extern "C" fn api_CreateIoBinding(
         inputs: HashMap::new(),
         outputs: Vec::new(),
         last: None,
+        arrow_batch: None,
     });
     unsafe { *out = Box::into_raw(h) as *mut PmmlIoBinding };
     let _ = sess;
@@ -1210,16 +1565,22 @@ unsafe extern "C" fn api_BindInput(
 unsafe extern "C" fn api_BindInputArrow(
     b: *mut PmmlIoBinding,
     _name: *const c_char,
-    _array: *const ArrowArray,
-    _schema: *const ArrowSchema,
+    array: *const ArrowArray,
+    schema: *const ArrowSchema,
 ) -> *mut PmmlStatus {
-    if b.is_null() || _name.is_null() || _array.is_null() || _schema.is_null() {
+    if b.is_null() || _name.is_null() || array.is_null() || schema.is_null() {
         return status_invalid_arg("BindInputArrow: null arg");
     }
-    make_status(
-        PmmlErrorCode::UnsupportedMarkup,
-        "BindInputArrow: Arrow columnar not yet in v1, use RunBatch",
-    )
+    // The whole `RecordBatch` is stored as the binding input (`name` is
+    // accepted for ORT-shape compatibility and currently unused beyond
+    // validation). The array struct is moved, as in `RunArrow`.
+    let batch = match import_record_batch(array, schema) {
+        Ok(batch) => batch,
+        Err(e) => return status_invalid_arg(format!("BindInputArrow: {e}")),
+    };
+    let h = unsafe { &mut *(b as *mut IoBindingHandle) };
+    h.arrow_batch = Some(batch);
+    ptr::null_mut()
 }
 
 unsafe extern "C" fn api_BindOutput(b: *mut PmmlIoBinding, name: *const c_char) -> *mut PmmlStatus {
@@ -1244,10 +1605,20 @@ unsafe extern "C" fn api_RunWithBinding(
     }
     let h = unsafe { &mut *(sess as *mut SessionHandle) };
     let b = unsafe { &mut *(binding as *mut IoBindingHandle) };
-    let map = b.inputs.clone();
-    let result = match h.session.run(&map as &dyn crate::session::batch::Batch) {
-        Ok(r) => r,
-        Err(e) => return status_from_error(e),
+    // INTEGRATION-TODO (Phase 1): use core `IoBinding`/`run_with` once they
+    // land. Until then: Arrow-bound batch when present, else the
+    // single-row `BindInput` map.
+    let result = if let Some(batch) = &b.arrow_batch {
+        match h.session.run(batch as &dyn crate::session::batch::Batch) {
+            Ok(r) => r,
+            Err(e) => return status_from_error(e),
+        }
+    } else {
+        let map = b.inputs.clone();
+        match h.session.run(&map as &dyn crate::session::batch::Batch) {
+            Ok(r) => r,
+            Err(e) => return status_from_error(e),
+        }
     };
     b.last = Some(result.into_rows());
     ptr::null_mut()
@@ -1267,23 +1638,38 @@ unsafe extern "C" fn api_CopyBindingOutputsToCpu(
         None => return status_invalid_arg("CopyBindingOutputsToCpu: no run yet"),
     };
     if rows.is_empty() {
-        return status_invalid_arg("CopyBindingOutputsToCpu: empty result");
+        unsafe { *out_count = 0 };
+        return ptr::null_mut();
     }
-    let row = &rows[0];
+    // Column order: explicit `BindOutput` order, else sorted row keys
+    // (deterministic across rows; the previous single-row code used
+    // arbitrary `HashMap` iteration order).
     let want: Vec<String> = if b.outputs.is_empty() {
-        row.keys().cloned().collect()
+        let mut keys: Vec<String> = rows[0].keys().cloned().collect();
+        keys.sort();
+        keys
     } else {
         b.outputs.clone()
     };
+    let needed = match rows.len().checked_mul(want.len()) {
+        Some(n) => n,
+        None => return status_invalid_arg("CopyBindingOutputsToCpu: cell count overflow"),
+    };
     let capacity = unsafe { *out_count };
-    if capacity < want.len() {
-        return status_invalid_arg("CopyBindingOutputsToCpu: buffer too small");
+    if capacity < needed {
+        return status_invalid_arg(format!(
+            "CopyBindingOutputsToCpu: buffer too small (capacity {capacity} cells, need {needed})"
+        ));
     }
-    for (i, name) in want.iter().enumerate() {
-        let v = row.get(name).copied().unwrap_or(Value::Missing);
-        unsafe { *out_flat.add(i) = value_to_pmml_value(v) };
+    // Multi-row row-major: cell (r, c) at `r * n_out + c`.
+    let n_out = want.len();
+    for (r, row) in rows.iter().enumerate() {
+        for (c, name) in want.iter().enumerate() {
+            let v = row.get(name).copied().unwrap_or(Value::Missing);
+            unsafe { *out_flat.add(r * n_out + c) = value_to_pmml_value(v) };
+        }
     }
-    unsafe { *out_count = want.len() };
+    unsafe { *out_count = needed };
     ptr::null_mut()
 }
 
@@ -1394,61 +1780,64 @@ pub unsafe extern "C" fn PmmlReleaseStatus(status: *mut PmmlStatus) {
 // Global Api table
 // ---------------------------------------------------------------------------
 
-static PMML_API: PmmlApi = PmmlApi {
-    version: 1,
-    CreateEnv: Some(api_CreateEnv),
-    ReleaseEnv: Some(api_ReleaseEnv),
-    CreateSessionOptions: Some(api_CreateSessionOptions),
-    ReleaseSessionOptions: Some(api_ReleaseSessionOptions),
-    SetGraphOptimizationLevel: Some(api_SetGraphOptimizationLevel),
-    SetIntraOpNumThreads: Some(api_SetIntraOpNumThreads),
-    SetInterOpNumThreads: Some(api_SetInterOpNumThreads),
-    SetLogLevel: Some(api_SetLogLevel),
-    AddSessionConfigEntry: Some(api_AddSessionConfigEntry),
-    AppendExecutionProvider: Some(api_AppendExecutionProvider),
-    CreateSession: Some(api_CreateSession),
-    CreateSessionFromArray: Some(api_CreateSessionFromArray),
-    ReleaseSession: Some(api_ReleaseSession),
-    SessionGetInputCount: Some(api_SessionGetInputCount),
-    SessionGetInputName: Some(api_SessionGetInputName),
-    SessionGetOutputCount: Some(api_SessionGetOutputCount),
-    SessionGetOutputName: Some(api_SessionGetOutputName),
-    SessionGetModelType: Some(api_SessionGetModelType),
-    GetVersionString: Some(api_GetVersionString),
-    SessionGetFieldId: Some(api_SessionGetFieldId),
-    SessionGetSymbolId: Some(api_SessionGetSymbolId),
-    Run: Some(api_Run),
-    RunBatch: Some(api_RunBatch),
-    RunArrow: Some(api_RunArrow),
-    CreateIoBinding: Some(api_CreateIoBinding),
-    ReleaseIoBinding: Some(api_ReleaseIoBinding),
-    BindInput: Some(api_BindInput),
-    BindInputArrow: Some(api_BindInputArrow),
-    BindOutput: Some(api_BindOutput),
-    RunWithBinding: Some(api_RunWithBinding),
-    CopyBindingOutputsToCpu: Some(api_CopyBindingOutputsToCpu),
-    CreateRunOptions: Some(api_CreateRunOptions),
-    ReleaseRunOptions: Some(api_ReleaseRunOptions),
-    SetRunTag: Some(api_SetRunTag),
-    SetRunLogLevel: Some(api_SetRunLogLevel),
-};
+const fn make_pmml_api(version: u32) -> PmmlApi {
+    PmmlApi {
+        version,
+        CreateEnv: Some(api_CreateEnv),
+        ReleaseEnv: Some(api_ReleaseEnv),
+        CreateSessionOptions: Some(api_CreateSessionOptions),
+        ReleaseSessionOptions: Some(api_ReleaseSessionOptions),
+        SetGraphOptimizationLevel: Some(api_SetGraphOptimizationLevel),
+        SetIntraOpNumThreads: Some(api_SetIntraOpNumThreads),
+        SetInterOpNumThreads: Some(api_SetInterOpNumThreads),
+        SetLogLevel: Some(api_SetLogLevel),
+        AddSessionConfigEntry: Some(api_AddSessionConfigEntry),
+        AppendExecutionProvider: Some(api_AppendExecutionProvider),
+        CreateSession: Some(api_CreateSession),
+        CreateSessionFromArray: Some(api_CreateSessionFromArray),
+        ReleaseSession: Some(api_ReleaseSession),
+        SessionGetInputCount: Some(api_SessionGetInputCount),
+        SessionGetInputName: Some(api_SessionGetInputName),
+        SessionGetOutputCount: Some(api_SessionGetOutputCount),
+        SessionGetOutputName: Some(api_SessionGetOutputName),
+        SessionGetModelType: Some(api_SessionGetModelType),
+        GetVersionString: Some(api_GetVersionString),
+        SessionGetFieldId: Some(api_SessionGetFieldId),
+        SessionGetSymbolId: Some(api_SessionGetSymbolId),
+        Run: Some(api_Run),
+        RunBatch: Some(api_RunBatch),
+        RunArrow: Some(api_RunArrow),
+        CreateIoBinding: Some(api_CreateIoBinding),
+        ReleaseIoBinding: Some(api_ReleaseIoBinding),
+        BindInput: Some(api_BindInput),
+        BindInputArrow: Some(api_BindInputArrow),
+        BindOutput: Some(api_BindOutput),
+        RunWithBinding: Some(api_RunWithBinding),
+        CopyBindingOutputsToCpu: Some(api_CopyBindingOutputsToCpu),
+        CreateRunOptions: Some(api_CreateRunOptions),
+        ReleaseRunOptions: Some(api_ReleaseRunOptions),
+        SetRunTag: Some(api_SetRunTag),
+        SetRunLogLevel: Some(api_SetRunLogLevel),
+        RunBatchEx: Some(api_RunBatchEx),
+        SessionGetSymbolString: Some(api_SessionGetSymbolString),
+    }
+}
+
+static PMML_API_V1: PmmlApi = make_pmml_api(1);
+static PMML_API_V2: PmmlApi = make_pmml_api(2);
 
 /// Returns the global [`PmmlApi`] table for `version`.
 ///
-/// Takes the `version` (`1` is current). Returns `NULL` if `version` is
+/// Takes the `version` (`1` and `2` are supported; the returned table's
+/// `version` field matches the request). Returns `NULL` if `version` is
 /// unsupported. The returned pointer is `'static` and does not need freeing.
-///
-/// # Examples
-///
-/// ```c
-/// // C: const PmmlApi* api = PmmlGetApi(1);
-/// ```
+/// V1-layout clients must only read the v1 prefix fields of the table.
 #[no_mangle]
 pub extern "C" fn PmmlGetApi(version: u32) -> *const PmmlApi {
-    if version == 1 {
-        &PMML_API as *const PmmlApi
-    } else {
-        ptr::null()
+    match version {
+        1 => &PMML_API_V1 as *const PmmlApi,
+        2 => &PMML_API_V2 as *const PmmlApi,
+        _ => ptr::null(),
     }
 }
 
