@@ -32,7 +32,7 @@ smallvec = { workspace = true }
 ahash = { workspace = true }
 memchr = { workspace = true }
 parking_lot = { workspace = true }
-arrow = { workspace = true }
+arrow = { workspace = true, features = ["ffi"] }
 rayon = { workspace = true }
 statrs = { workspace = true }
 libm = { workspace = true }
