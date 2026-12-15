@@ -375,3 +375,57 @@ proptest! {
         }
     }
 }
+
+// ──────────────────────────────────────────────────────────────────────────────
+// LibFuzzer timeout regression (2026-12-15): truncated `<LocalTransformations>`
+// made `parse_local_transformations` spin at EOF forever (no `Event::Eof`
+// break). The fix adds Eof breaks to every read loop in unmarshal; these
+// inputs must return (with an error) instead of hanging. Completion of the
+// test itself is the assertion — pre-fix this hung indefinitely.
+// ──────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn truncated_local_transformations_eof_returns_err() {
+    let env = PmmlEnv::new();
+    let result = Session::from_bytes(&env, b"<LocalTransformations>", SessionOptions::default());
+    assert!(
+        result.is_err(),
+        "bare LocalTransformations must error, not hang"
+    );
+}
+
+#[test]
+fn libfuzzer_timeout_input_eof_returns_err() {
+    // First 66 bytes of the libFuzzer timeout artifact
+    // timeout-4ea88e972a34ece64db4bd8745622fd1d2caf4a4 (prefix that hangs).
+    let bytes: [u8; 66] = [
+        10, 32, 62, 60, 60, 32, 10, 137, 62, 96, 11, 60, 96, 32, 62, 32, 0, 0, 0, 39, 60, 32, 60,
+        96, 32, 62, 96, 32, 96, 11, 96, 32, 62, 96, 11, 60, 96, 32, 10, 62, 96, 11, 60, 76, 111,
+        99, 97, 108, 84, 114, 97, 110, 115, 102, 111, 114, 109, 97, 116, 105, 111, 110, 115, 62,
+        96, 32,
+    ];
+    let env = PmmlEnv::new();
+    let result = Session::from_bytes(&env, &bytes, SessionOptions::default());
+    assert!(
+        result.is_err(),
+        "libFuzzer timeout input must error, not hang"
+    );
+}
+
+#[test]
+fn truncated_container_elements_terminate() {
+    // Other container parsers had the same missing-Eof pattern; each of
+    // these truncated fragments must terminate (error or empty model),
+    // never spin at EOF.
+    let env = PmmlEnv::new();
+    for fragment in [
+        &b"<TransformationDictionary>"[..],
+        b"<TreeModel>",
+        b"<PMML><TreeModel><Node>",
+        b"<MiningModel><Segmentation>",
+        b"<NeuralNetwork>",
+        b"<GaussianProcessModel>",
+    ] {
+        let _ = Session::from_bytes(&env, fragment, SessionOptions::default());
+    }
+}
