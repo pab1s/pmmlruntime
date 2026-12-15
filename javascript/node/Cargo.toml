@@ -11,8 +11,9 @@ crate-type = ["cdylib"]
 name = "pmmlruntime_node"
 
 [dependencies]
-napi = { version = "2", features = ["napi4"] }
+napi = { version = "2", features = ["napi4", "serde-json"] }
 napi-derive = "2"
+serde_json = "1"
 pmmlruntime = { path = "../../crates/pmmlruntime" }
 
 [build-dependencies]
