@@ -18,6 +18,10 @@ include = ["src/**/*", "examples/**/*", "tests/**/*", "Cargo.toml", "../../READM
 name = "pmmlruntime"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
+[[bin]]
+name = "pmmlruntime"
+path = "src/bin/pmmlruntime.rs"
+
 [dependencies]
 quick-xml = { workspace = true }
 serde = { workspace = true }
