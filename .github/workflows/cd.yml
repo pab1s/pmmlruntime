@@ -115,7 +115,7 @@ jobs:
           - target: x86_64-apple-darwin
             runner: macos-15-intel
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
     steps:
@@ -182,7 +182,7 @@ jobs:
           - target: x86_64-apple-darwin
             runner: macos-15-intel
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
     steps:
@@ -308,7 +308,7 @@ jobs:
           - target: aarch64-apple-darwin
             platform: macos-aarch64
             lib: libpmmlruntime_jni.dylib
-            runner: macos-14
+            runner: macos-latest
           - target: x86_64-pc-windows-msvc
             platform: windows-x86_64
             lib: pmmlruntime_jni.dll
@@ -433,7 +433,7 @@ jobs:
             runner: macos-15-intel
             binary: pmmlruntime
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
             binary: pmmlruntime
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
@@ -487,7 +487,7 @@ jobs:
             lib: libpmmlruntime.dylib
             staticlib: libpmmlruntime.a
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-latest
             lib: libpmmlruntime.dylib
             staticlib: libpmmlruntime.a
           - target: x86_64-pc-windows-msvc
