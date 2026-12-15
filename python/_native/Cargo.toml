@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.22", features = ["extension-module", "abi3-py38"] }
 pmmlruntime = { path = "../../crates/pmmlruntime" }
+arrow = { version = "53", features = ["ffi"] }
 
 [profile.release]
 lto = true
