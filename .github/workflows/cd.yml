@@ -377,7 +377,23 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Always build + load the image so the smoke test below runs on a
+      # dry run (workflow_dispatch) as well as on a tag push.
+      - name: Build container image (load for smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: pmmlruntime:smoke
+      - name: Smoke test container (score Iris)
+        run: |
+          printf 'Petal.Length,Petal.Width\n1.4,0.2\n' > bench/smoke-input.csv
+          out=$(docker run --rm -v "$PWD/bench:/data/bench:ro" pmmlruntime:smoke score bench/pmml/DecisionTreeIris.pmml bench/smoke-input.csv)
+          echo "$out"
+          echo "$out" | grep -q setosa
       - uses: docker/login-action@v3
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -390,15 +406,126 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
-      - uses: docker/build-push-action@v6
+      - name: Build and push container image
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ github.event_name == 'push' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  binaries:
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            binary: pmmlruntime
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            cross: true
+            binary: pmmlruntime
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            binary: pmmlruntime
+          - target: aarch64-apple-darwin
+            runner: macos-14
+            binary: pmmlruntime
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            binary: pmmlruntime.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install the cross linker
+        if: matrix.cross
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Build the binary
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          cargo build -p pmmlruntime --release --bin pmmlruntime \
+            --target ${{ matrix.target }}
+      - name: Package the binary tarball
+        shell: bash
+        run: |
+          mkdir -p pkg
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "pkg/${{ matrix.binary }}"
+          tar -czf "pmmlruntime-${{ matrix.target }}.tar.gz" -C pkg "${{ matrix.binary }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: pmmlruntime-${{ matrix.target }}.tar.gz
+
+  clibs:
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            lib: libpmmlruntime.so
+            staticlib: libpmmlruntime.a
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            cross: true
+            lib: libpmmlruntime.so
+            staticlib: libpmmlruntime.a
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            lib: libpmmlruntime.dylib
+            staticlib: libpmmlruntime.a
+          - target: aarch64-apple-darwin
+            runner: macos-14
+            lib: libpmmlruntime.dylib
+            staticlib: libpmmlruntime.a
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            lib: pmmlruntime.dll
+            staticlib: pmmlruntime.lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install the cross linker
+        if: matrix.cross
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Build the C library
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          cargo build -p pmmlruntime --release \
+            --target ${{ matrix.target }}
+      - name: Package the C library tarball
+        shell: bash
+        run: |
+          mkdir -p pkg/include pkg/lib
+          cp include/pmml_runtime.h include/pmml_runtime.hpp pkg/include/
+          cp "target/${{ matrix.target }}/release/${{ matrix.lib }}" pkg/lib/
+          cp "target/${{ matrix.target }}/release/${{ matrix.staticlib }}" pkg/lib/
+          tar -czf "libpmmlruntime-${{ matrix.target }}.tar.gz" -C pkg include lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clibs-${{ matrix.target }}
+          path: libpmmlruntime-${{ matrix.target }}.tar.gz
+
   release:
-    needs: [verify]
+    needs: [verify, binaries, clibs]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -407,13 +534,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the C library
         run: cargo build -p pmmlruntime --release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: clibs-*
+          merge-multiple: true
+          path: dist
       - name: Collect headers, libraries, and checksums
         run: |
           mkdir -p dist
           cp include/pmml_runtime.h include/pmml_runtime.hpp dist/
           cp target/release/libpmmlruntime.so dist/ 2>/dev/null || true
           cp target/release/libpmmlruntime.a dist/ 2>/dev/null || true
-          cd dist && sha256sum * > SHA256SUMS
+          cd dist
+          for f in *; do
+            if [ "$f" != "SHA256SUMS" ] && [ -f "$f" ]; then
+              sha256sum "$f"
+            fi
+          done > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         if: github.event_name == 'push'
         with:
