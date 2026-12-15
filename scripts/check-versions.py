@@ -51,6 +51,11 @@ def main():
         manifest_version(
             "node crate", "javascript/node/Cargo.toml", r'^version = "([^"]+)"'
         ),
+        manifest_version(
+            "C header",
+            "include/pmml_runtime.h",
+            r'^#define PMML_VERSION_STRING "([^"]+)"',
+        ),
     ]
 
     failures = []
@@ -61,6 +66,13 @@ def main():
             failures.append(
                 f"{path} ({label}) has {value}, VERSION_NUMBER has {version}"
             )
+
+    if not re.search(
+        r"^#define PMML_API_VERSION\s+\S+", read("include/pmml_runtime.h"), re.M
+    ):
+        failures.append(
+            "include/pmml_runtime.h (C header) is missing the PMML_API_VERSION macro"
+        )
 
     tag = sys.argv[1] if len(sys.argv) > 1 else None
     if tag and tag != "v" + version:

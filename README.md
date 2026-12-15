@@ -6,7 +6,7 @@
   <a href="https://crates.io/crates/pmmlruntime"><img alt="crates.io" src="https://img.shields.io/crates/v/pmmlruntime?style=flat-square&color=brightgreen"></a>
   <a href="https://docs.rs/pmmlruntime"><img alt="docs.rs" src="https://img.shields.io/docsrs/pmmlruntime?style=flat-square&label=docs.rs"></a>
   <a href="https://github.com/pab1s/pmmlruntime/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
-  <img alt="rustc" src="https://img.shields.io/badge/rustc-1.78%2B-lightgrey?style=flat-square&logo=rust">
+  <img alt="rustc" src="https://img.shields.io/badge/rustc-1.85%2B-lightgrey?style=flat-square&logo=rust">
   <img alt="pmml" src="https://img.shields.io/badge/PMML-4.4-4B8BBE?style=flat-square">
 </p>
 
@@ -28,7 +28,7 @@ pmmlruntime = "0.1"
 cargo add pmmlruntime
 ```
 
-> Requires Rust 1.78+. No JDK.
+> Requires Rust 1.85+. No JDK.
 
 ## Quick start
 
