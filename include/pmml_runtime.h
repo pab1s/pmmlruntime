@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 #define PMML_API_VERSION 1u
-#define PMML_VERSION_STRING "0.1.0" /* sync with Cargo.toml workspace.package.version + VERSION_NUMBER */
+#define PMML_VERSION_STRING "0.1.1" /* sync with Cargo.toml workspace.package.version + VERSION_NUMBER */
 
 /* Opaque handles — never dereference in C. Owned by Rust (Arc/Box). */
 typedef struct PmmlEnv PmmlEnv;
