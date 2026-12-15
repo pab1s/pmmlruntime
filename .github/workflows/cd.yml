@@ -8,7 +8,7 @@ name: cd
 #   PyPI          pmmlruntime wheels for linux, macos, windows, plus sdist
 #   npm           pmmlruntime-node plus one package per platform
 #   npm           pmmlruntime-web (wasm)
-#   Maven Central com.pmmlruntime:pmmlruntime, jar with the JNI library inside
+#   Maven Central io.github.pab1s:pmmlruntime, jar with the JNI library inside
 #   GHCR          ghcr.io/<owner>/pmmlruntime:<version> and :latest
 #   GitHub        release with the C headers and libraries
 #

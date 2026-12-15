@@ -16,7 +16,7 @@ A manual run of the workflow (Actions, cd, Run workflow) is a dry run. Every bui
 | PyPI | `pmmlruntime` wheels for linux, macOS, and Windows, plus the sdist | `maturin` through `PyO3/maturin-action` | `PUBLISH_PYPI` is `true` |
 | npm | `pmmlruntime-node` and one package per platform triple | `@napi-rs/cli` | `PUBLISH_NPM` is `true` |
 | npm | `pmmlruntime-web` | `wasm-pack build --target web` | `PUBLISH_NPM` is `true` |
-| Maven Central | `com.pmmlruntime:pmmlruntime` with the JNI library inside the jar | `mvn -Prelease deploy` | `PUBLISH_MAVEN` is `true` |
+| Maven Central | `io.github.pab1s:pmmlruntime` with the JNI library inside the jar | `mvn -Prelease deploy` | `PUBLISH_MAVEN` is `true` |
 | GHCR | `ghcr.io/<owner>/pmmlruntime:0.1.1`, `:0.1`, `:latest` | `docker build` on distroless | always |
 | GitHub release | `pmml_runtime.h`, `pmml_runtime.hpp`, `libpmmlruntime.so`, `libpmmlruntime.a`, `SHA256SUMS` | `cargo build --release` | always |
 
@@ -39,7 +39,7 @@ The gate covers the Cargo workspace, `python/pyproject.toml`, `python/_native`, 
 
 **npm.** Create an automation token, save it as `NPM_TOKEN`, and set `PUBLISH_NPM` to `true`. The job publishes with `--provenance`, so each release links back to the workflow that built it.
 
-**Maven Central.** Register the `com.pmmlruntime` namespace with the Central Portal, then save four secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` (portal token), `GPG_PRIVATE_KEY`, and `GPG_PASSPHRASE`. Set `PUBLISH_MAVEN` to `true`. The release profile attaches the sources and javadoc jars that Central requires, signs every file, and waits for the deployment to finish.
+**Maven Central.** The namespace is `io.github.pab1s` (the POM `groupId`), granted automatically when you sign in to the Central Portal with GitHub — no DNS verification needed. Generate a user token in the portal (`/usertoken`), then save four secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` (portal token), `GPG_PRIVATE_KEY`, and `GPG_PASSPHRASE`. Set `PUBLISH_MAVEN` to `true`. The release profile attaches the sources and javadoc jars that Central requires, signs every file, and waits for the deployment to finish.
 
 **crates.io.** Save `CARGO_REGISTRY_TOKEN`. The job runs `cargo package` before publishing, so a broken package fails before it reaches the registry.
 
