@@ -1033,7 +1033,7 @@ corpus/machine/date qualifiers and point at the full table (§11).
 
 ---
 
-## 11. Promotion & ethics rules
+## 11. Public promotion of pmmlruntime & ethics rules
 
 ### 11.1 Claim standard
 
