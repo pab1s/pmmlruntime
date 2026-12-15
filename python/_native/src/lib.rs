@@ -13,12 +13,14 @@ use arrow::datatypes::DataType as ArrowDataType;
 use arrow::ffi::{from_ffi, FFI_ArrowArray, FFI_ArrowSchema};
 use arrow::ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream};
 use arrow::record_batch::{RecordBatch, RecordBatchReader};
-use pmmlruntime::base::{FieldId, PmmlError, SymbolId, Value};
+use pmmlruntime::base::{PmmlError, SymbolId, Value};
 use pmmlruntime::ffi::PmmlErrorCode;
-use pmmlruntime::ir::ModelIr;
 use pmmlruntime::session::batch::Batch;
 use pmmlruntime::session::GraphOptimizationLevel as RustGraphLevel;
 use pmmlruntime::session::SessionOptions as RustSessionOptions;
+use pmmlruntime::session::{
+    IoBinding as RustIoBinding, LogLevel as RustLogLevel, RunOptions as RustRunOptions,
+};
 use pmmlruntime::session::{PmmlEnv, Session};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -104,70 +106,11 @@ fn value_to_pyobject(py: Python, v: Value, sess: &Session) -> PyObject {
         Value::Missing => py.None(),
         Value::Continuous(f) => f.into_py(py),
         Value::Discrete(SymbolId(id)) => {
-            // INTEGRATION-TODO(phase1): repoint at Session::symbol_name(SymbolId)
-            // (frozen core contract) once it lands; ir.symbol_names is the
-            // pre-contract equivalent on this base.
             let s = sess
-                .ir
-                .symbol_names
-                .get(&SymbolId(id))
-                .cloned()
-                .unwrap_or_else(|| format!("Symbol({id})"));
+                .symbol_name(SymbolId(id))
+                .map_or_else(|| format!("Symbol({id})"), ToOwned::to_owned);
             s.into_py(py)
         }
-    }
-}
-
-fn model_type_name(model: &ModelIr) -> &'static str {
-    match model {
-        ModelIr::Tree(_) => "TreeModel",
-        ModelIr::Regression(_) => "RegressionModel",
-        ModelIr::Mining(_) => "MiningModel",
-        ModelIr::Scorecard(_) => "Scorecard",
-        ModelIr::Clustering(_) => "ClusteringModel",
-        ModelIr::NaiveBayes(_) => "NaiveBayesModel",
-        ModelIr::NearestNeighbor(_) => "NearestNeighborModel",
-        ModelIr::SupportVectorMachine(_) => "SupportVectorMachineModel",
-        ModelIr::GeneralRegression(_) => "GeneralRegressionModel",
-        ModelIr::Association(_) => "AssociationModel",
-        ModelIr::RuleSet(_) => "RuleSetModel",
-        ModelIr::NeuralNetwork(_) => "NeuralNetwork",
-        ModelIr::AnomalyDetection(_) => "AnomalyDetectionModel",
-        ModelIr::Baseline(_) => "BaselineModel",
-        ModelIr::GaussianProcess(_) => "GaussianProcessModel",
-        ModelIr::Text(_) => "TextModel",
-        ModelIr::TimeSeries(_) => "TimeSeriesModel",
-        ModelIr::Sequence(_) => "SequenceModel",
-        ModelIr::BayesianNetwork(_) => "BayesianNetworkModel",
-    }
-}
-
-/// Active (input) field ids in mining-schema order, mined from `ir.model`.
-///
-/// INTEGRATION-TODO(phase1): repoint `get_inputs()` at `Session::inputs()`
-/// (frozen core contract: active fields only, ordered) once it lands; deriving
-/// it from each model's `mining_schema.active_fields` is equivalent today.
-fn active_field_ids(model: &ModelIr) -> Vec<FieldId> {
-    match model {
-        ModelIr::Tree(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Regression(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Mining(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Scorecard(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Clustering(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::NaiveBayes(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::NearestNeighbor(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::SupportVectorMachine(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::GeneralRegression(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Association(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::RuleSet(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::NeuralNetwork(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::AnomalyDetection(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Baseline(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::GaussianProcess(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Text(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::TimeSeries(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::Sequence(m) => m.mining_schema.active_fields.clone(),
-        ModelIr::BayesianNetwork(m) => m.mining_schema.active_fields.clone(),
     }
 }
 
@@ -180,6 +123,30 @@ fn validate_run_options(run_options: Option<&Bound<'_, PyAny>>) -> PyResult<()> 
             .map(|_| ())
             .map_err(|_| PyErr::new::<PyTypeError, _>("run_options must be RunOptions or None")),
     }
+}
+
+/// Convert a Python `RunOptions` (already type-validated) into the core
+/// `RunOptions` for `Session::run_with`. ORT verbosity is inverted
+/// (0 = fatal … 4+ = verbose) relative to the core `LogLevel` ordering.
+fn core_run_options(run_options: Option<&Bound<'_, PyAny>>) -> PyResult<RustRunOptions> {
+    let Some(obj) = run_options.filter(|o| !o.is_none()) else {
+        return Ok(RustRunOptions::default());
+    };
+    let py_opts = obj
+        .extract::<PyRef<PyRunOptions>>()
+        .map_err(|_| PyErr::new::<PyTypeError, _>("run_options must be RunOptions or None"))?;
+    let level = match py_opts.log_verbosity_level {
+        i32::MIN..=0 => RustLogLevel::Fatal,
+        1 => RustLogLevel::Error,
+        2 => RustLogLevel::Warning,
+        3 => RustLogLevel::Info,
+        _ => RustLogLevel::Verbose,
+    };
+    let mut opts = RustRunOptions::default().log_level(level);
+    if let Some(tag) = &py_opts.tag {
+        opts = opts.tag(tag.clone());
+    }
+    Ok(opts)
 }
 
 fn collect_items<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
@@ -199,7 +166,7 @@ fn collect_items<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>
 fn validate_providers(
     providers: Option<&Bound<'_, PyAny>>,
     provider_options: Option<&Bound<'_, PyAny>>,
-) -> PyResult<()> {
+) -> PyResult<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
     if let Some(obj) = providers {
         if !obj.is_none() {
@@ -294,7 +261,7 @@ fn validate_providers(
             }
         }
     }
-    Ok(())
+    Ok(names)
 }
 
 fn dict_to_value_map(dict: &Bound<'_, PyDict>, sess: &Session) -> PyResult<HashMap<String, Value>> {
@@ -520,9 +487,8 @@ fn run_arrow_input(
 
 /// Per-run options, mirroring `onnxruntime.RunOptions` (subset).
 ///
-/// The stored fields are validated at `run()` call sites today and forwarded
-/// to the core `RunOptions` when the Phase-1 contract lands
-/// (INTEGRATION-TODO(phase1): `Session::run_with(..., &RunOptions)`).
+/// Fields are converted to the core `RunOptions` at `run()` /
+/// `run_with_iobinding()` call sites (`Session::run_with`).
 #[pyclass(name = "RunOptions")]
 struct PyRunOptions {
     tag: Option<String>,
@@ -578,9 +544,9 @@ impl PyRunOptions {
 /// session at run time (`run_with_iobinding`); outputs are converted to
 /// `list[dict]` at run time and served by `get_outputs()`.
 ///
-/// INTEGRATION-TODO(phase1): repoint at the core `IoBinding` (frozen
-/// contract) once it lands — `bind_input`/`bind_inputs`/`bind_output`/
-/// `bind_outputs`/`run`/`get_outputs`; semantics here already match it.
+/// Execution repoints at the core `IoBinding` in `run_with_iobinding`
+/// (one core run per bound row); this pyclass only holds raw Python
+/// values/outputs across the GIL boundary.
 #[pyclass(name = "IoBinding")]
 struct PyIoBinding {
     inputs: RefCell<Vec<HashMap<String, PyObject>>>,
@@ -689,12 +655,11 @@ impl InferenceSession {
         providers: Option<Bound<'_, PyAny>>,
         provider_options: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        validate_providers(providers.as_ref(), provider_options.as_ref())?;
-        // Honor SessionOptions graph level when a PySessionOptions is passed; else default.
-        // INTEGRATION-TODO(phase1): PySessionOptions also stores threads /
-        // providers / config_entries; forward those fields into the core
-        // SessionOptions once its new fields land.
-        let opts: RustSessionOptions = sess_options
+        let provider_names = validate_providers(providers.as_ref(), provider_options.as_ref())?;
+        // Honor SessionOptions (graph level + threads/providers/config,
+        // kept in sync on PySessionOptions) when passed; else default.
+        // Explicit `providers=` wins over sess_options providers.
+        let mut opts: RustSessionOptions = sess_options
             .as_ref()
             .and_then(|o| {
                 o.extract::<PyRef<PySessionOptions>>()
@@ -702,6 +667,9 @@ impl InferenceSession {
                     .map(|r| r.inner.clone())
             })
             .unwrap_or_default();
+        if !provider_names.is_empty() {
+            opts.providers = provider_names;
+        }
         let env = PmmlEnv::new();
         // (opts moved into Session::from_* below)
         let session = if let Ok(s) = path_or_bytes.extract::<String>() {
@@ -750,9 +718,8 @@ impl InferenceSession {
     #[staticmethod]
     #[pyo3(signature = (bytes, sess_options=None))]
     fn from_bytes(bytes: Vec<u8>, sess_options: Option<Bound<'_, PyAny>>) -> PyResult<Self> {
-        // Honor SessionOptions graph level when provided; else default.
-        // INTEGRATION-TODO(phase1): forward stored threads/providers/config
-        // entries like `new` above.
+        // Honor SessionOptions (graph level + threads/providers/config,
+        // kept in sync on PySessionOptions) when provided; else default.
         let opts: RustSessionOptions = sess_options
             .as_ref()
             .and_then(|o| {
@@ -772,55 +739,24 @@ impl InferenceSession {
     fn __repr__(&self) -> String {
         format!(
             "InferenceSession(model_type={}, inputs={})",
-            model_type_name(&self.session.ir.model),
+            self.session.model_metadata().model_type,
             self.session.num_active_fields()
         )
     }
 
     fn get_inputs(&self) -> Vec<HashMap<String, String>> {
-        // Active fields only (mining schema), in order — see `active_field_ids`.
-        // INTEGRATION-TODO(phase1): repoint at Session::inputs() when it lands.
-        let mut out = Vec::new();
-        for fid in active_field_ids(&self.session.ir.model) {
-            let name = self
-                .session
-                .ir
-                .field_names
-                .get(&fid)
-                .cloned()
-                .unwrap_or_else(|| format!("Field({})", fid.as_usize()));
-            let (dtype, optype) = match self
-                .session
-                .ir
-                .data_dictionary
-                .iter()
-                .find(|m| m.field_id == fid)
-            {
-                Some(meta) => (
-                    format!("{:?}", meta.data_type),
-                    format!("{:?}", meta.op_type),
-                ),
-                None => match self
-                    .session
-                    .ir
-                    .derived_fields
-                    .iter()
-                    .find(|d| d.field_id == fid)
-                {
-                    Some(derived) => (
-                        format!("{:?}", derived.data_type),
-                        format!("{:?}", derived.op_type),
-                    ),
-                    None => ("unknown".to_string(), "unknown".to_string()),
-                },
-            };
-            let mut m = HashMap::new();
-            m.insert("name".to_string(), name);
-            m.insert("type".to_string(), dtype);
-            m.insert("opType".to_string(), optype);
-            out.push(m);
-        }
-        out
+        // Phase-1 core contract: active inputs only, in mining order.
+        self.session
+            .inputs()
+            .iter()
+            .map(|info| {
+                let mut m = HashMap::new();
+                m.insert("name".to_string(), info.name.clone());
+                m.insert("type".to_string(), format!("{:?}", info.data_type));
+                m.insert("opType".to_string(), format!("{:?}", info.op_type));
+                m
+            })
+            .collect()
     }
 
     fn get_outputs(&self) -> Vec<HashMap<String, String>> {
@@ -866,7 +802,7 @@ impl InferenceSession {
         m.insert("pmml_version".to_string(), "4.4".to_string());
         m.insert(
             "model_type".to_string(),
-            model_type_name(&self.session.ir.model).to_string(),
+            self.session.model_metadata().model_type,
         );
         m.insert("producer".to_string(), "pmmlruntime".to_string());
         m
@@ -883,9 +819,8 @@ impl InferenceSession {
     /// A `Table` input returns a `pyarrow.Table` built from the output rows;
     /// `RecordBatch`, `dict` and `list[dict]` inputs return `list[dict]`.
     ///
-    /// INTEGRATION-TODO(phase1): forward `run_options` + `output_names` to
-    /// `Session::run_with` when it lands; today `output_names` filtering is
-    /// done post-run here (behavior-identical).
+    /// `output_names` and `run_options` forward to the core
+    /// `Session::run_with` (the Arrow path still filters post-run).
     #[pyo3(signature = (output_names, input_feed, run_options=None))]
     fn run(
         &self,
@@ -895,12 +830,20 @@ impl InferenceSession {
         run_options: Option<Bound<'_, PyAny>>,
     ) -> PyResult<PyObject> {
         validate_run_options(run_options.as_ref())?;
-        let wanted: Option<HashSet<String>> = output_names.map(|v| v.into_iter().collect());
+        let core_opts = core_run_options(run_options.as_ref())?;
+        let output_refs: Option<Vec<&str>> = output_names
+            .as_ref()
+            .map(|v| v.iter().map(String::as_str).collect());
+        let wanted: Option<HashSet<String>> =
+            output_names.as_ref().map(|v| v.iter().cloned().collect());
         if let Ok(dict) = input_feed.downcast::<PyDict>() {
             let map = dict_to_value_map(dict, &self.session)?;
             let batch: &dyn Batch = &map as &dyn Batch;
             let result = py
-                .allow_threads(|| self.session.run(batch))
+                .allow_threads(|| {
+                    self.session
+                        .run_with(batch, output_refs.as_deref(), &core_opts)
+                })
                 .map_err(|e| runtime_error(&e))?;
             let pylist = rows_to_pylist(py, result.into_rows(), &self.session, wanted.as_ref())?;
             return Ok(pylist.unbind().into());
@@ -914,7 +857,10 @@ impl InferenceSession {
                 batch.push(dict_to_value_map(d, &self.session)?);
             }
             let result = py
-                .allow_threads(|| self.session.run(&batch as &dyn Batch))
+                .allow_threads(|| {
+                    self.session
+                        .run_with(&batch as &dyn Batch, output_refs.as_deref(), &core_opts)
+                })
                 .map_err(|e| runtime_error(&e))?;
             let pylist = rows_to_pylist(py, result.into_rows(), &self.session, wanted.as_ref())?;
             return Ok(pylist.unbind().into());
@@ -1003,24 +949,29 @@ impl InferenceSession {
             let names = b.output_names.borrow().clone();
             names
         };
-        let mut batch: Vec<HashMap<String, Value>> = Vec::with_capacity(raw_rows.len());
-        for raw in raw_rows {
-            let mut map = HashMap::new();
-            for (k, v) in raw {
-                let val = pyany_to_value(v.bind(py), &self.session, &k)?;
-                map.insert(k, val);
-            }
-            batch.push(map);
-        }
         let wanted: Option<HashSet<String>> = if wanted_names.is_empty() {
             None
         } else {
-            Some(wanted_names.into_iter().collect())
+            Some(wanted_names.iter().cloned().collect())
         };
-        let result = py
-            .allow_threads(|| self.session.run(&batch as &dyn Batch))
-            .map_err(|e| runtime_error(&e))?;
-        let pylist = rows_to_pylist(py, result.into_rows(), &self.session, wanted.as_ref())?;
+        // Execute over the core Phase-1 IoBinding (one row per run; the
+        // Python binding keeps its multi-row convenience by looping rows).
+        let core_opts = core_run_options(run_opts)?;
+        let mut out_rows: Vec<HashMap<String, Value>> = Vec::with_capacity(raw_rows.len());
+        for raw in &raw_rows {
+            let mut core_binding = RustIoBinding::new();
+            for name in &wanted_names {
+                core_binding.bind_output(name.clone());
+            }
+            for (k, v) in raw {
+                let val = pyany_to_value(v.bind(py), &self.session, k)?;
+                core_binding.bind_input(k.clone(), val);
+            }
+            py.allow_threads(|| core_binding.run(&self.session, &core_opts))
+                .map_err(|e| runtime_error(&e))?;
+            out_rows.extend(core_binding.get_outputs().iter().cloned());
+        }
+        let pylist = rows_to_pylist(py, out_rows, &self.session, wanted.as_ref())?;
         let b = binding_obj
             .extract::<PyRefMut<PyIoBinding>>()
             .map_err(|_| binding_type_err())?;
@@ -1032,10 +983,9 @@ impl InferenceSession {
 #[pyclass(name = "SessionOptions")]
 struct PySessionOptions {
     inner: RustSessionOptions,
-    // Stored-only until the Phase-1 core SessionOptions fields land.
-    // INTEGRATION-TODO(phase1): forward intra/inter threads, providers and
-    // config_entries into `pmmlruntime::session::SessionOptions` (frozen
-    // contract fields) instead of dropping them at session construction.
+    // Mirrors of the same fields on `inner` (kept in sync by the setters
+    // below); `inner` is what session construction clones, so threads,
+    // providers, and config entries forward into the core SessionOptions.
     intra_op_num_threads: usize,
     inter_op_num_threads: usize,
     providers: Vec<String>,
@@ -1083,6 +1033,7 @@ impl PySessionOptions {
         }
         self.intra_op_num_threads = usize::try_from(n)
             .map_err(|_| invalid_argument_error("intra_op_num_threads out of range"))?;
+        self.inner.intra_op_num_threads = self.intra_op_num_threads;
         Ok(())
     }
 
@@ -1099,6 +1050,7 @@ impl PySessionOptions {
         }
         self.inter_op_num_threads = usize::try_from(n)
             .map_err(|_| invalid_argument_error("inter_op_num_threads out of range"))?;
+        self.inner.inter_op_num_threads = self.inter_op_num_threads;
         Ok(())
     }
 
@@ -1114,6 +1066,7 @@ impl PySessionOptions {
             )));
         }
         self.providers.push(name);
+        self.inner.providers.clone_from(&self.providers);
         Ok(())
     }
 
@@ -1123,6 +1076,7 @@ impl PySessionOptions {
     }
 
     fn add_config_entry(&mut self, key: String, value: String) {
+        self.inner.config_entries.insert(key.clone(), value.clone());
         self.config_entries.insert(key, value);
     }
 }

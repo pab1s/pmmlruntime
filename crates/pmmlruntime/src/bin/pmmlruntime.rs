@@ -8,7 +8,7 @@
 //!
 //! CSV scoring mirrors `examples/score_file.rs`: input is parsed with
 //! `session::arrow::csv_str_to_record_batch`, output keys are sorted, and
-//! `Discrete` values are resolved through `ir.symbol_names`.
+//! `Discrete` values are resolved through `Session::symbol_name`.
 //! JSONL scoring uses one JSON object per line in both directions
 //! (numbers become `Continuous`, strings go through
 //! `Session::string_to_value`, `null` becomes `Missing`, `Missing` outputs
@@ -17,11 +17,9 @@
 //! Exit codes: `0` success, `2` usage error, `1` runtime error
 //! (`PmmlError` or I/O / parse failure; the message is printed to stderr).
 //!
-//! INTEGRATION-TODO (frozen Phase-1 core contract, built in parallel):
-//! `info` currently derives model type and input/output names from
-//! `session.ir`; repoint it at `Session::inputs()` / `outputs()` /
-//! `model_metadata()` once that contract lands, and resolve `Discrete`
-//! outputs via `Session::symbol_name` instead of `ir.symbol_names`.
+//! `info` uses the Phase-1 core metadata APIs (`Session::inputs()` /
+//! `outputs()` / `model_metadata()`); `Discrete` outputs resolve via
+//! `Session::symbol_name`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -147,16 +145,19 @@ fn cmd_info(args: &[String], validate_only: bool) -> Result<(), CliError> {
     }
     // INTEGRATION-TODO: repoint at Session::inputs()/outputs()/model_metadata()
     // once the frozen Phase-1 contract lands; derive from `sess.ir` for now.
-    let (mining_schema, output_fields) = model_parts(&sess.ir.model);
-    println!("model_type: {}", model_type_name(&sess.ir.model));
+    println!("model_type: {}", sess.model_metadata().model_type);
     println!("inputs:");
-    for fid in &mining_schema.active_fields {
-        if let Some(name) = sess.ir.field_names.get(fid) {
-            println!("  {name}");
-        }
+    for info in sess.inputs() {
+        println!("  {}", info.name);
     }
     println!("outputs:");
-    for name in output_names(&sess, mining_schema, output_fields) {
+    let mut names: Vec<String> = vec!["predictedValue".to_string()];
+    for info in sess.outputs() {
+        if !names.contains(&info.name) {
+            names.push(info.name);
+        }
+    }
+    for name in &names {
         println!("  {name}");
     }
     Ok(())
@@ -176,30 +177,6 @@ fn parse_single_model(args: &[String], cmd: &str) -> Result<String, CliError> {
         _ => Err(CliError::usage(format!(
             "{cmd}: expected exactly one <model> argument"
         ))),
-    }
-}
-
-fn model_type_name(model: &ModelIr) -> &'static str {
-    match model {
-        ModelIr::Tree(_) => "TreeModel",
-        ModelIr::Regression(_) => "RegressionModel",
-        ModelIr::Mining(_) => "MiningModel",
-        ModelIr::GeneralRegression(_) => "GeneralRegressionModel",
-        ModelIr::Scorecard(_) => "Scorecard",
-        ModelIr::Clustering(_) => "ClusteringModel",
-        ModelIr::NaiveBayes(_) => "NaiveBayesModel",
-        ModelIr::NearestNeighbor(_) => "NearestNeighborModel",
-        ModelIr::SupportVectorMachine(_) => "SupportVectorMachineModel",
-        ModelIr::NeuralNetwork(_) => "NeuralNetwork",
-        ModelIr::Association(_) => "AssociationModel",
-        ModelIr::RuleSet(_) => "RuleSetModel",
-        ModelIr::AnomalyDetection(_) => "AnomalyDetectionModel",
-        ModelIr::Baseline(_) => "BaselineModel",
-        ModelIr::GaussianProcess(_) => "GaussianProcessModel",
-        ModelIr::Text(_) => "TextModel",
-        ModelIr::TimeSeries(_) => "TimeSeriesModel",
-        ModelIr::Sequence(_) => "SequenceModel",
-        ModelIr::BayesianNetwork(_) => "BayesianNetworkModel",
     }
 }
 
@@ -225,27 +202,6 @@ fn model_parts(model: &ModelIr) -> (&MiningSchemaIr, &[OutputFieldIr]) {
         ModelIr::Sequence(m) => (&m.mining_schema, &m.output),
         ModelIr::BayesianNetwork(m) => (&m.mining_schema, &m.output),
     }
-}
-
-fn output_names(
-    sess: &Session,
-    mining_schema: &MiningSchemaIr,
-    output_fields: &[OutputFieldIr],
-) -> Vec<String> {
-    let mut names: Vec<String> = vec!["predictedValue".to_string()];
-    if let Some(fid) = &mining_schema.target_field {
-        if let Some(name) = sess.ir.field_names.get(fid) {
-            if !names.contains(name) {
-                names.push(name.clone());
-            }
-        }
-    }
-    for field in output_fields {
-        if !names.contains(&field.name) {
-            names.push(field.name.clone());
-        }
-    }
-    names
 }
 
 struct ScoreArgs {
@@ -413,11 +369,8 @@ fn parse_jsonl(sess: &Session, text: &str) -> Result<Vec<HashMap<String, Value>>
 }
 
 fn resolve_discrete(sess: &Session, sid: pmmlruntime::SymbolId) -> String {
-    sess.ir
-        .symbol_names
-        .get(&sid)
-        .cloned()
-        .unwrap_or_else(|| format!("Symbol({})", sid.0))
+    sess.symbol_name(sid)
+        .map_or_else(|| format!("Symbol({})", sid.0), ToOwned::to_owned)
 }
 
 fn value_to_csv(sess: &Session, value: Option<&Value>) -> String {

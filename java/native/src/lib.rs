@@ -14,16 +14,10 @@
 //! Java zeroes its handle after `close()`, so double-free cannot happen
 //! through the wrapper.
 //!
-//! INTEGRATION-TODO (Phase-1 core contract, built in parallel): repoint
-//!   * metadata (`nGetInputNames`/`nGetOutputNames`/`nGetNodeInfos`) at
-//!     `Session::inputs()` / `outputs()` / `symbol_name(SymbolId)` — today
-//!     derived from `session.ir` (active mining fields, else `field_names`
-//!     sorted by `FieldId`; declared `OutputField`s, else `predictedValue`);
-//!   * stored session options (threads/providers/config entries are kept in
-//!     the session box only) at the new core `SessionOptions` fields — only
-//!     the graph level is applied today via `SessionOptions`;
-//!   * the post-run output filter at `Session::run_with(..., output_names, ...)`;
-//!   * the honest Java-side `IoBinding` at the core `IoBinding`.
+//! Phase-1 core contract landed: metadata, options, discrete resolution,
+//! and output filtering go through `Session::inputs()/outputs()`,
+//! `Session::symbol_name`, the new core `SessionOptions` fields, and
+//! `Session::run_with`.
 
 use std::collections::HashMap;
 
@@ -32,12 +26,10 @@ use jni::sys::{jboolean, jint, jlong, jobject, jsize};
 use jni::JNIEnv;
 
 use pmmlruntime::base::error::PmmlError;
-use pmmlruntime::base::field::ResultFeature;
-use pmmlruntime::base::{FieldId, Value};
-use pmmlruntime::ir::{Ir, MiningSchemaIr, ModelIr, OutputFieldIr};
+use pmmlruntime::base::Value;
 use pmmlruntime::session::batch::Batch;
 use pmmlruntime::session::{
-    GraphOptimizationLevel, PmmlEnv as REnv, Session as RSession, SessionOptions,
+    GraphOptimizationLevel, PmmlEnv as REnv, RunOptions, Session as RSession, SessionOptions,
 };
 
 // C `PmmlErrorCode` values (include/pmml_runtime.h); mirrored by
@@ -50,12 +42,8 @@ const ERR_INVALID_VALUE: jint = 5;
 const ERR_VALIDATION: jint = 6;
 const ERR_UNKNOWN: jint = 8;
 
-/// Session options as passed from Java, retained in the session box.
-///
-/// Graph level is applied to the core `SessionOptions` at creation; the rest
-/// is stored only until the Phase-1 core gains the matching fields.
-/// INTEGRATION-TODO: apply `intra_op_num_threads` / `inter_op_num_threads` /
-/// `providers` / `config_entries` to the core `SessionOptions` when it lands.
+/// Session options as passed from Java, retained in the session box and
+/// applied to the core `SessionOptions` at creation via `core_options`.
 #[derive(Debug, Default)]
 // Fields are intentionally retained (not yet applied to the core); see above.
 #[allow(dead_code)]
@@ -106,6 +94,21 @@ fn throw_pmml(env: &mut JNIEnv, code: jint, msg: String) {
     }
     let _ = env.exception_clear();
     let _ = env.throw_new("java/lang/RuntimeException", msg);
+}
+
+/// Build core `SessionOptions` from the Java-passed stored options plus
+/// the graph-level code (Phase-1 fields: threads/providers/config entries;
+/// empty providers list keeps the core `["CPU"]` default).
+fn core_options(stored: &StoredSessionOptions, graph_code: jint) -> SessionOptions {
+    let mut opts = SessionOptions::default()
+        .graph_optimization_level(graph_level(graph_code))
+        .intra_op_num_threads(usize::try_from(stored.intra_op_num_threads).unwrap_or(0))
+        .inter_op_num_threads(usize::try_from(stored.inter_op_num_threads).unwrap_or(0));
+    if !stored.providers.is_empty() {
+        opts.providers.clone_from(&stored.providers);
+    }
+    opts.config_entries.clone_from(&stored.config_entries);
+    opts
 }
 
 fn graph_level(code: jint) -> GraphOptimizationLevel {
@@ -225,194 +228,52 @@ fn box_session(
     }
 }
 
-fn mining_schema(ir: &Ir) -> &MiningSchemaIr {
-    match &ir.model {
-        ModelIr::Tree(m) => &m.mining_schema,
-        ModelIr::Regression(m) => &m.mining_schema,
-        ModelIr::Mining(m) => &m.mining_schema,
-        ModelIr::Scorecard(m) => &m.mining_schema,
-        ModelIr::Clustering(m) => &m.mining_schema,
-        ModelIr::NaiveBayes(m) => &m.mining_schema,
-        ModelIr::NearestNeighbor(m) => &m.mining_schema,
-        ModelIr::SupportVectorMachine(m) => &m.mining_schema,
-        ModelIr::GeneralRegression(m) => &m.mining_schema,
-        ModelIr::Association(m) => &m.mining_schema,
-        ModelIr::RuleSet(m) => &m.mining_schema,
-        ModelIr::NeuralNetwork(m) => &m.mining_schema,
-        ModelIr::AnomalyDetection(m) => &m.mining_schema,
-        ModelIr::Baseline(m) => &m.mining_schema,
-        ModelIr::GaussianProcess(m) => &m.mining_schema,
-        ModelIr::Text(m) => &m.mining_schema,
-        ModelIr::TimeSeries(m) => &m.mining_schema,
-        ModelIr::Sequence(m) => &m.mining_schema,
-        ModelIr::BayesianNetwork(m) => &m.mining_schema,
-    }
-}
-
-fn output_fields_ir(ir: &Ir) -> &[OutputFieldIr] {
-    match &ir.model {
-        ModelIr::Tree(m) => &m.output,
-        ModelIr::Regression(m) => &m.output,
-        ModelIr::Mining(m) => &m.output,
-        ModelIr::Scorecard(m) => &m.output,
-        ModelIr::Clustering(m) => &m.output,
-        ModelIr::NaiveBayes(m) => &m.output,
-        ModelIr::NearestNeighbor(m) => &m.output,
-        ModelIr::SupportVectorMachine(m) => &m.output,
-        ModelIr::GeneralRegression(m) => &m.output,
-        ModelIr::Association(m) => &m.output,
-        ModelIr::RuleSet(m) => &m.output,
-        ModelIr::NeuralNetwork(m) => &m.output,
-        ModelIr::AnomalyDetection(m) => &m.output,
-        ModelIr::Baseline(m) => &m.output,
-        ModelIr::GaussianProcess(m) => &m.output,
-        ModelIr::Text(m) => &m.output,
-        ModelIr::TimeSeries(m) => &m.output,
-        ModelIr::Sequence(m) => &m.output,
-        ModelIr::BayesianNetwork(m) => &m.output,
-    }
-}
-
-/// Active input field ids in mining-schema order; falls back to all
-/// `field_names` sorted by `FieldId` when no active fields are recorded.
-/// INTEGRATION-TODO: repoint at `Session::inputs()` when the core lands.
-fn input_field_ids(session: &RSession) -> Vec<FieldId> {
-    let schema = mining_schema(&session.ir);
-    if !schema.active_fields.is_empty() {
-        return schema.active_fields.clone();
-    }
-    let mut ids: Vec<FieldId> = session.ir.field_names.keys().copied().collect();
-    ids.sort();
-    ids
-}
-
+/// Active input names via the Phase-1 core contract (`Session::inputs`):
+/// ordered active `MiningSchema` fields, derived fields excluded.
 fn input_names(session: &RSession) -> Vec<String> {
-    input_field_ids(session)
+    session
+        .inputs()
         .iter()
-        .map(|fid| {
-            session
-                .ir
-                .data_dictionary
-                .iter()
-                .find(|meta| meta.field_id == *fid)
-                .map_or_else(
-                    || {
-                        session
-                            .ir
-                            .field_names
-                            .get(fid)
-                            .cloned()
-                            .unwrap_or_else(|| format!("field#{}", fid.0))
-                    },
-                    |meta| meta.name.clone(),
-                )
-        })
+        .map(|info| info.name.clone())
         .collect()
 }
 
-/// Declared output names, or `["predictedValue"]` when none are declared.
-/// INTEGRATION-TODO: repoint at `Session::outputs()` when the core lands.
+/// Declared output names via `Session::outputs()`, or `["predictedValue"]`
+/// when none are declared.
 fn declared_output_names(session: &RSession) -> Vec<String> {
-    let outputs = output_fields_ir(&session.ir);
-    if outputs.is_empty() {
+    let names: Vec<String> = session
+        .outputs()
+        .iter()
+        .map(|info| info.name.clone())
+        .collect();
+    if names.is_empty() {
         vec!["predictedValue".to_string()]
     } else {
-        outputs.iter().map(|field| field.name.clone()).collect()
+        names
     }
 }
 
-/// Flattened `(name, dataType, opType)` triples for inputs or outputs, from
-/// `ir.data_dictionary` (inputs/target) and declared `OutputField` types.
+/// Flattened `(name, dataType, opType)` triples from the core metadata APIs.
 fn node_info_triples(session: &RSession, inputs: bool) -> Vec<String> {
-    let mut triples = Vec::new();
-    if inputs {
-        for fid in input_field_ids(session) {
-            let meta = session
-                .ir
-                .data_dictionary
-                .iter()
-                .find(|entry| entry.field_id == fid);
-            let (name, data_type, op_type) = if let Some(meta) = meta {
-                (
-                    meta.name.clone(),
-                    meta.data_type.as_str().to_string(),
-                    meta.op_type.as_str().to_string(),
-                )
-            } else {
-                let name = session
-                    .ir
-                    .field_names
-                    .get(&fid)
-                    .cloned()
-                    .unwrap_or_else(|| format!("field#{}", fid.0));
-                (name, "unknown".to_string(), "unknown".to_string())
-            };
-            triples.extend([name, data_type, op_type]);
-        }
-        return triples;
+    let infos = if inputs {
+        session.inputs()
+    } else {
+        session.outputs()
+    };
+    let mut triples = Vec::with_capacity(infos.len() * 3);
+    for info in &infos {
+        triples.extend([
+            info.name.clone(),
+            info.data_type.as_str().to_string(),
+            info.op_type.as_str().to_string(),
+        ]);
     }
-
-    let outputs = output_fields_ir(&session.ir);
-    if outputs.is_empty() {
-        // Synthetic predictedValue: type it from the target field if known.
-        let target_meta = mining_schema(&session.ir).target_field.and_then(|fid| {
-            session
-                .ir
-                .data_dictionary
-                .iter()
-                .find(|entry| entry.field_id == fid)
-        });
-        let (data_type, op_type) = match target_meta {
-            Some(meta) => (
-                meta.data_type.as_str().to_string(),
-                meta.op_type.as_str().to_string(),
-            ),
-            None => ("string".to_string(), "categorical".to_string()),
-        };
-        triples.extend(["predictedValue".to_string(), data_type, op_type]);
-        return triples;
-    }
-
-    for field in outputs {
-        let meta = session
-            .ir
-            .data_dictionary
-            .iter()
-            .find(|entry| entry.name == field.name);
-        let (fallback_dt, fallback_op) = match field.feature {
-            ResultFeature::Probability
-            | ResultFeature::Confidence
-            | ResultFeature::Support
-            | ResultFeature::Lift
-            | ResultFeature::Leverage
-            | ResultFeature::Residual => ("double", "continuous"),
-            _ => ("string", "categorical"),
-        };
-        let declared_dt = field.data_type.or_else(|| meta.map(|m| m.data_type));
-        let declared_op = field.op_type.or_else(|| meta.map(|m| m.op_type));
-        // Infer the missing half from the declared half before falling back
-        // to the feature-based default (e.g. a `double` output with no
-        // declared opType is continuous, not categorical).
-        let (data_type, op_type) = match (declared_dt, declared_op) {
-            (Some(dt), Some(op)) => (dt.as_str().to_string(), op.as_str().to_string()),
-            (Some(dt), None) => {
-                let op = match dt {
-                    pmmlruntime::base::field::DataType::String
-                    | pmmlruntime::base::field::DataType::Boolean => "categorical",
-                    _ => "continuous",
-                };
-                (dt.as_str().to_string(), op.to_string())
-            }
-            (None, Some(op)) => {
-                let dt = match op {
-                    pmmlruntime::base::field::OpType::Continuous => "double",
-                    _ => "string",
-                };
-                (dt.to_string(), op.as_str().to_string())
-            }
-            (None, None) => (fallback_dt.to_string(), fallback_op.to_string()),
-        };
-        triples.extend([field.name.clone(), data_type, op_type]);
+    if triples.is_empty() && !inputs {
+        triples.extend([
+            "predictedValue".to_string(),
+            "string".to_string(),
+            "categorical".to_string(),
+        ]);
     }
     triples
 }
@@ -488,9 +349,8 @@ fn java_object_to_value(
     ))
 }
 
-/// Convert one output `Value` to a Java object (`Double`/`String`/null).
-/// INTEGRATION-TODO: resolve discrete symbols via `Session::symbol_name()`
-/// when the core lands; today via `session.ir.symbol_names`.
+/// Convert one output `Value` to a Java object (`Double`/`String`/null);
+/// discrete symbols resolve via `Session::symbol_name`.
 fn value_to_java_object<'local>(
     env: &mut JNIEnv<'local>,
     session: &RSession,
@@ -513,11 +373,8 @@ fn value_to_java_object<'local>(
         }
         Some(Value::Discrete(symbol)) => {
             let text = session
-                .ir
-                .symbol_names
-                .get(&symbol)
-                .cloned()
-                .unwrap_or_else(|| format!("Symbol({})", symbol.0));
+                .symbol_name(symbol)
+                .map_or_else(|| format!("Symbol({})", symbol.0), ToOwned::to_owned);
             let string = env
                 .new_string(text)
                 .map_err(|e| format!("new_string failed: {e}"))?;
@@ -701,7 +558,7 @@ pub extern "system" fn Java_com_pmmlruntime_PmmlSession_nCreateSession(
         }
     };
     let renv = clone_env(env_handle);
-    let options = SessionOptions::default().graph_optimization_level(graph_level(graph_level_code));
+    let options = core_options(&stored, graph_level_code);
     let result = RSession::from_file(&renv, &path, options);
     box_session(&mut env, renv, result, stored, "nCreateSession")
 }
@@ -759,7 +616,7 @@ pub extern "system" fn Java_com_pmmlruntime_PmmlSession_nCreateSessionFromBytes(
         }
     };
     let renv = clone_env(env_handle);
-    let options = SessionOptions::default().graph_optimization_level(graph_level(graph_level_code));
+    let options = core_options(&stored, graph_level_code);
     let result = RSession::from_bytes(&renv, &pmml, options);
     box_session(&mut env, renv, result, stored, "nCreateSessionFromBytes")
 }
@@ -821,7 +678,14 @@ pub extern "system" fn Java_com_pmmlruntime_PmmlSession_nRun(
         }
     };
 
-    let row = match session.run(&input as &dyn Batch) {
+    let output_refs: Option<Vec<&str>> = filter
+        .as_ref()
+        .map(|names| names.iter().map(String::as_str).collect());
+    let row = match session.run_with(
+        &input as &dyn Batch,
+        output_refs.as_deref(),
+        &RunOptions::default(),
+    ) {
         Ok(result) => {
             if let Some(row) = result.into_single() {
                 row

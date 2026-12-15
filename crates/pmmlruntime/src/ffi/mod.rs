@@ -368,11 +368,10 @@ impl Default for SessionOptionsHandle {
 
 impl SessionOptionsHandle {
     fn to_rust(&self) -> SessionOptions {
-        // INTEGRATION-TODO (Phase 1 frozen contract): once core
-        // `SessionOptions` gains `intra_op_num_threads`,
-        // `inter_op_num_threads`, `providers`, and `config_entries`,
-        // carry this handle's stored values into them here. Today the
-        // core struct only has `graph_optimization_level`.
+        // Phase-1 core contract: carry threads/providers/configs into the
+        // core SessionOptions. Per-provider option maps have no core
+        // representation yet (CPU-only), so only names are carried; an
+        // unknown provider name now fails in Session::from_ir.
         let lvl = match self.graph_level {
             PmmlGraphOptimizationLevel::DisableAll => {
                 crate::session::GraphOptimizationLevel::DisableAll
@@ -387,7 +386,19 @@ impl SessionOptionsHandle {
                 crate::session::GraphOptimizationLevel::EnableAll
             }
         };
-        SessionOptions::default().graph_optimization_level(lvl)
+        let mut opts = SessionOptions::default()
+            .graph_optimization_level(lvl)
+            .intra_op_num_threads(usize::try_from(self.intra_threads).unwrap_or(0))
+            .inter_op_num_threads(usize::try_from(self.inter_threads).unwrap_or(0));
+        if !self.providers.is_empty() {
+            opts.providers = self
+                .providers
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
+        }
+        opts.config_entries.clone_from(&self.configs);
+        opts
     }
 }
 
@@ -810,50 +821,31 @@ unsafe extern "C" fn api_AppendExecutionProvider(
 }
 
 fn build_session_handle(session: Session) -> SessionHandle {
-    // INTEGRATION-TODO (Phase 1 frozen contract): repoint the input/output
-    // name lists below at `Session::inputs()` / `Session::outputs()` once
-    // they land. Until then this reaches into `session.ir` directly.
-    // Cache input/output names as CStrings for stable pointers
-    // Input names: active fields from model; fallback to field_names if unknown
-    let input_names: Vec<String> = {
-        // Try active fields first (ordered), else all field_names
-        let n = session.num_active_fields();
-        if n > 0 {
-            // We need to get active field names in order. Use field_names map but order is not defined.
-            // Instead, collect from model's mining schema order via session's public API.
-            // For now, collect all field_names sorted by FieldId, which matches lower's intern order for single model.
-            // Better: use session.ir.field_names and filter via active fields length check: just return field_names values
-            // We'll implement input_names as Vec of active field names derived from session's internal caches:
-            // Since Session doesn't expose active list ordering directly via public API beyond num_active_fields,
-            // we will expose all field_names as inputs for C — callers can query field_id to validate.
-            let mut v: Vec<(u32, String)> = session
-                .ir
-                .field_names
-                .iter()
-                .map(|(fid, name)| (fid.0, name.clone()))
-                .collect();
-            v.sort_by_key(|(id, _)| *id);
-            v.into_iter().map(|(_, n)| n).collect()
-        } else {
-            vec![]
-        }
-    };
+    // Cache input/output names as CStrings for stable pointers.
+    // Phase-1 core contract: active inputs / declared outputs via
+    // `Session::inputs()` / `Session::outputs()`.
+    let input_names: Vec<String> = session
+        .inputs()
+        .iter()
+        .map(|info| info.name.clone())
+        .collect();
     let input_cstr: Vec<CString> = input_names
         .into_iter()
         .map(|s| CString::new(s).unwrap())
         .collect();
     let input_ptrs: Vec<*const c_char> = input_cstr.iter().map(|c| c.as_ptr()).collect();
 
-    let output_names: Vec<String> = if session.ir.model.output_fields().is_empty() {
-        vec!["predictedValue".to_string()]
-    } else {
-        session
-            .ir
-            .model
-            .output_fields()
+    let output_names: Vec<String> = {
+        let declared: Vec<String> = session
+            .outputs()
             .iter()
-            .map(|o| o.name.clone())
-            .collect()
+            .map(|info| info.name.clone())
+            .collect();
+        if declared.is_empty() {
+            vec!["predictedValue".to_string()]
+        } else {
+            declared
+        }
     };
     let output_cstr: Vec<CString> = output_names
         .into_iter()
@@ -861,30 +853,10 @@ fn build_session_handle(session: Session) -> SessionHandle {
         .collect();
     let output_ptrs: Vec<*const c_char> = output_cstr.iter().map(|c| c.as_ptr()).collect();
 
-    let model_type = match &session.ir.model {
-        crate::ir::ModelIr::Tree(_) => "TreeModel",
-        crate::ir::ModelIr::Regression(_) => "RegressionModel",
-        crate::ir::ModelIr::Mining(_) => "MiningModel",
-        crate::ir::ModelIr::Scorecard(_) => "Scorecard",
-        crate::ir::ModelIr::Clustering(_) => "ClusteringModel",
-        crate::ir::ModelIr::NaiveBayes(_) => "NaiveBayesModel",
-        crate::ir::ModelIr::NearestNeighbor(_) => "NearestNeighborModel",
-        crate::ir::ModelIr::SupportVectorMachine(_) => "SupportVectorMachineModel",
-        crate::ir::ModelIr::GeneralRegression(_) => "GeneralRegressionModel",
-        crate::ir::ModelIr::Association(_) => "AssociationModel",
-        crate::ir::ModelIr::RuleSet(_) => "RuleSetModel",
-        crate::ir::ModelIr::NeuralNetwork(_) => "NeuralNetwork",
-        crate::ir::ModelIr::AnomalyDetection(_) => "AnomalyDetectionModel",
-        crate::ir::ModelIr::Baseline(_) => "BaselineModel",
-        crate::ir::ModelIr::GaussianProcess(_) => "GaussianProcessModel",
-        crate::ir::ModelIr::Text(_) => "TextModel",
-        crate::ir::ModelIr::TimeSeries(_) => "TimeSeriesModel",
-        crate::ir::ModelIr::Sequence(_) => "SequenceModel",
-        crate::ir::ModelIr::BayesianNetwork(_) => "BayesianNetworkModel",
-    };
-    // Dense `SymbolId -> CString` cache for `SessionGetSymbolString`.
-    // INTEGRATION-TODO (Phase 1): repoint at `session.symbol_name(SymbolId)`
-    // once it lands; until then read `session.ir.symbol_names`.
+    let model_type = session.model_metadata().model_type;
+    // Dense `SymbolId -> CString` cache for `SessionGetSymbolString`,
+    // resolved via the Phase-1 `Session::symbol_name` API. The IR symbol
+    // table is read only to bound the dense id range.
     let symbol_cstr: Vec<CString> = {
         let max_id = session
             .ir
@@ -899,11 +871,9 @@ fn build_session_handle(session: Session) -> SessionHandle {
         if !session.ir.symbol_names.is_empty() {
             for id in 0..=max_id {
                 let s = session
-                    .ir
-                    .symbol_names
-                    .get(&SymbolId(id))
-                    .cloned()
-                    .unwrap_or_default();
+                    .symbol_name(SymbolId(id))
+                    .unwrap_or_default()
+                    .to_string();
                 dense.push(CString::new(s).unwrap_or_default());
             }
         }
@@ -1470,13 +1440,23 @@ fn rows_to_record_batch(
         })
         .collect();
     let schema = std::sync::Arc::new(arrow::datatypes::Schema::new(fields));
-    // INTEGRATION-TODO (Phase 1): repoint discrete resolution at
-    // `session.symbol_name(SymbolId)` once it lands.
-    crate::session::arrow::value_maps_to_record_batch(
-        rows,
-        schema,
-        Some(&h.session.ir.symbol_names),
-    )
+    // Resolve discrete symbols via the Phase-1 `Session::symbol_name`
+    // API; the IR table is read only to bound the dense id range.
+    let max_symbol_id = h
+        .session
+        .ir
+        .symbol_names
+        .keys()
+        .map(|sid| sid.0)
+        .max()
+        .unwrap_or(0);
+    let mut symbol_map: HashMap<SymbolId, String> = HashMap::new();
+    for id in 0..=max_symbol_id {
+        if let Some(name) = h.session.symbol_name(SymbolId(id)) {
+            symbol_map.insert(SymbolId(id), name.to_string());
+        }
+    }
+    crate::session::arrow::value_maps_to_record_batch(rows, schema, Some(&symbol_map))
 }
 
 unsafe extern "C" fn api_RunArrow(
