@@ -15,18 +15,17 @@
 //! crate does not resolve offline here) — `await`ing it in JS still works.
 //! Unknown `executionProviders` entries are an error, never ignored.
 //!
-//! INTEGRATION-TODO(phase1 core contract): metadata helpers below read
-//! `session.ir.*` and the output filter is applied post-run. Once the
-//! frozen core contract lands, repoint to `Session::inputs()` /
-//! `Session::outputs()` / `Session::symbol_name(SymbolId)` and
-//! `Session::run_with(batch, output_names, &RunOptions)`; the JS surface
-//! must not change shape when that happens.
+//! Phase-1 core contract: metadata via `Session::inputs()` /
+//! `Session::outputs()`, discrete resolution via `Session::symbol_name`,
+//! output filtering via `Session::run_with`, and JS execution providers
+//! forwarded into core `SessionOptions.providers` (this build's only
+//! provider is the core CPU provider, for both `cpu` and `wasm`).
 
 use std::collections::{HashMap, HashSet};
 
 use pmmlruntime::base::{SymbolId, Value};
 use pmmlruntime::session::batch::Batch;
-use pmmlruntime::session::{PmmlEnv, Session, SessionOptions};
+use pmmlruntime::session::{PmmlEnv, RunOptions, Session, SessionOptions};
 use wasm_bindgen::prelude::*;
 
 /// Execution providers accepted in `options.executionProviders`.
@@ -41,7 +40,7 @@ fn js_err(reason: impl Into<String>) -> JsValue {
 /// Returns the normalized (lowercase) provider names; an absent options
 /// object or absent field yields an empty list. Unknown providers are an
 /// error (never silently ignored), matching the core contract rule (§3.2).
-/// INTEGRATION-TODO(phase1): forward validated providers into the new core
+/// Validated providers forward into the new core
 /// `SessionOptions.providers` field once it exists.
 fn parse_providers(options: Option<&JsValue>) -> Result<Vec<String>, JsValue> {
     let Some(options) = options else {
@@ -77,80 +76,34 @@ fn parse_providers(options: Option<&JsValue>) -> Result<Vec<String>, JsValue> {
     Ok(out)
 }
 
-/// Active input fields, in `MiningSchema` order. INTEGRATION-TODO(phase1):
-/// replace with `Session::inputs()`.
+/// Active input fields via the Phase-1 core contract (`Session::inputs`):
+/// ordered active fields, derived fields excluded.
 fn input_infos(sess: &Session) -> Vec<(String, String, String)> {
-    let active: Vec<pmmlruntime::base::FieldId> = match &sess.ir.model {
-        pmmlruntime::ir::ModelIr::Tree(t) => t.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Regression(r) => r.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Mining(m) => m.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Scorecard(s) => s.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Clustering(c) => c.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::NaiveBayes(n) => n.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::NearestNeighbor(n) => n.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::SupportVectorMachine(s) => s.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::GeneralRegression(g) => g.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Association(a) => a.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::RuleSet(r) => r.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::NeuralNetwork(n) => n.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::AnomalyDetection(a) => a.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Baseline(b) => b.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::GaussianProcess(g) => g.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Text(t) => t.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::TimeSeries(t) => t.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::Sequence(s) => s.mining_schema.active_fields.clone(),
-        pmmlruntime::ir::ModelIr::BayesianNetwork(b) => b.mining_schema.active_fields.clone(),
-    };
-    active
+    sess.inputs()
         .iter()
-        .map(|fid| {
-            let name = sess.ir.field_names.get(fid).cloned().unwrap_or_default();
-            let meta = sess.ir.data_dictionary.iter().find(|m| &m.field_id == fid);
-            let ty = meta.map_or_else(
-                || "unknown".to_string(),
-                |m| m.data_type.as_str().to_string(),
-            );
-            let op = meta.map_or_else(|| "unknown".to_string(), |m| m.op_type.as_str().to_string());
-            (name, ty, op)
+        .map(|info| {
+            (
+                info.name.clone(),
+                info.data_type.as_str().to_string(),
+                info.op_type.as_str().to_string(),
+            )
         })
         .collect()
 }
 
-/// Declared outputs plus a synthesized `predictedValue` when the model
-/// declares no such field (the session always returns one; see
-/// INTEGRATION-TODO on `Session::outputs()` in the module docs).
+/// Declared outputs via `Session::outputs()`, plus a synthesized
+/// `predictedValue` when the model declares no such field (the session
+/// always returns one).
 fn output_infos(sess: &Session) -> Vec<(String, String, String)> {
-    let outs: Vec<pmmlruntime::ir::OutputFieldIr> = match &sess.ir.model {
-        pmmlruntime::ir::ModelIr::Tree(t) => t.output.clone(),
-        pmmlruntime::ir::ModelIr::Regression(r) => r.output.clone(),
-        pmmlruntime::ir::ModelIr::Mining(m) => m.output.clone(),
-        pmmlruntime::ir::ModelIr::Scorecard(s) => s.output.clone(),
-        pmmlruntime::ir::ModelIr::Clustering(c) => c.output.clone(),
-        pmmlruntime::ir::ModelIr::NaiveBayes(n) => n.output.clone(),
-        pmmlruntime::ir::ModelIr::NearestNeighbor(n) => n.output.clone(),
-        pmmlruntime::ir::ModelIr::SupportVectorMachine(s) => s.output.clone(),
-        pmmlruntime::ir::ModelIr::GeneralRegression(g) => g.output.clone(),
-        pmmlruntime::ir::ModelIr::Association(a) => a.output.clone(),
-        pmmlruntime::ir::ModelIr::RuleSet(r) => r.output.clone(),
-        pmmlruntime::ir::ModelIr::NeuralNetwork(n) => n.output.clone(),
-        pmmlruntime::ir::ModelIr::AnomalyDetection(a) => a.output.clone(),
-        pmmlruntime::ir::ModelIr::Baseline(b) => b.output.clone(),
-        pmmlruntime::ir::ModelIr::GaussianProcess(g) => g.output.clone(),
-        pmmlruntime::ir::ModelIr::Text(t) => t.output.clone(),
-        pmmlruntime::ir::ModelIr::TimeSeries(t) => t.output.clone(),
-        pmmlruntime::ir::ModelIr::Sequence(s) => s.output.clone(),
-        pmmlruntime::ir::ModelIr::BayesianNetwork(b) => b.output.clone(),
-    };
-    let mut out: Vec<(String, String, String)> = outs
+    let mut out: Vec<(String, String, String)> = sess
+        .outputs()
         .iter()
-        .map(|o| {
-            let ty = o
-                .data_type
-                .map_or_else(|| "unknown".to_string(), |d| d.as_str().to_string());
-            let op = o
-                .op_type
-                .map_or_else(|| "unknown".to_string(), |t| t.as_str().to_string());
-            (o.name.clone(), ty, op)
+        .map(|info| {
+            (
+                info.name.clone(),
+                info.data_type.as_str().to_string(),
+                info.op_type.as_str().to_string(),
+            )
         })
         .collect();
     if !out.iter().any(|(name, _, _)| name == "predictedValue") {
@@ -200,14 +153,10 @@ fn js_to_value(sess: &Session, field: &str, v: &JsValue) -> Result<Value, JsValu
 fn value_to_js(sess: &Session, v: Value) -> JsValue {
     match v {
         Value::Continuous(f) => JsValue::from_f64(f),
-        // INTEGRATION-TODO(phase1): `sess.symbol_name(id)` once it exists.
         Value::Discrete(SymbolId(id)) => JsValue::from_str(
             &sess
-                .ir
-                .symbol_names
-                .get(&SymbolId(id))
-                .cloned()
-                .unwrap_or_else(|| format!("Symbol({id})")),
+                .symbol_name(SymbolId(id))
+                .map_or_else(|| format!("Symbol({id})"), ToOwned::to_owned),
         ),
         Value::Missing => JsValue::NULL,
     }
@@ -260,8 +209,8 @@ pub fn hello() -> String {
 pub struct InferenceSession {
     sess: Session,
     _env: PmmlEnv,
-    // Validated `executionProviders`; enforced (=error on unknown) at
-    // construction, forwarded to the core once Phase 1 options land.
+    // Validated `executionProviders`; enforced (=error on unknown) and
+    // forwarded into core `SessionOptions.providers` at construction.
     _providers: Vec<String>,
 }
 
@@ -278,8 +227,12 @@ impl InferenceSession {
     pub fn new(bytes: &[u8], options: Option<JsValue>) -> Result<InferenceSession, JsValue> {
         let providers = parse_providers(options.as_ref())?;
         let env = PmmlEnv::new();
-        let sess = Session::from_bytes(&env, bytes, SessionOptions::default())
-            .map_err(|e| js_err(e.to_string()))?;
+        // JS `cpu`/`wasm` both execute on the core CPU provider here.
+        let mut opts = SessionOptions::default();
+        if !providers.is_empty() {
+            opts.providers = vec!["CPU".to_string()];
+        }
+        let sess = Session::from_bytes(&env, bytes, opts).map_err(|e| js_err(e.to_string()))?;
         Ok(Self {
             sess,
             _env: env,
@@ -299,8 +252,8 @@ impl InferenceSession {
     }
 
     /// Score one row object, or a batch when `input` is an array of row
-    /// objects. `output_names`, when given, filters the returned keys
-    /// (post-run until `Session::run_with` lands; see module TODO).
+    /// objects. `output_names`, when given, filters the returned keys in
+    /// the core (`Session::run_with`).
     ///
     /// Inputs are typed: number → continuous, string → categorical/numeric
     /// via `Session::string_to_value`, boolean → 1/0, null/undefined →
@@ -347,9 +300,16 @@ impl InferenceSession {
             }
             batch.push(map);
         }
+        let output_refs: Option<Vec<&str>> = wanted
+            .as_ref()
+            .map(|set| set.iter().map(String::as_str).collect());
         let rows = self
             .sess
-            .run(&batch as &dyn Batch)
+            .run_with(
+                &batch as &dyn Batch,
+                output_refs.as_deref(),
+                &RunOptions::default(),
+            )
             .map_err(|e| js_err(e.to_string()))?
             .into_rows();
         if is_batch {
