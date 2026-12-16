@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths: ["docs/**", "README.md", "crates/pmmlruntime/src/**", ".github/workflows/docs.yml"]
+  pull_request:
+    branches: [main, development]
+    paths: ["docs/**", "README.md", "crates/pmmlruntime/src/**", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -21,13 +24,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Cache mdbook
+        id: cache-mdbook
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/mdbook
+            ~/.cargo/bin/mdbook-mermaid
+          key: ${{ runner.os }}-${{ runner.arch }}-mdbook-${{ hashFiles('docs/book.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-mdbook-
       - name: Install mdbook
-        run: cargo install mdbook mdbook-mermaid --locked
+        if: steps.cache-mdbook.outputs.cache-hit != 'true'
+        run: |
+          cargo install mdbook mdbook-mermaid --locked
+          chmod +x ~/.cargo/bin/mdbook ~/.cargo/bin/mdbook-mermaid
       - name: Build rustdoc
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
       - name: Build mdBook
         run: mdbook build docs
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/book
