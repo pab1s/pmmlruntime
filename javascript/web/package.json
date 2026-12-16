@@ -2,6 +2,10 @@
   "name": "pmmlruntime-web",
   "version": "0.1.1",
   "description": "PMML 4.4 without the JVM — Web WASM over C PmmlApi (like onnxruntime-web)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pab1s/pmmlruntime.git"
+  },
   "main": "pmmlruntime_web.js",
   "scripts": { "build": "wasm-pack build --target web", "test": "node test.mjs" }
 }
