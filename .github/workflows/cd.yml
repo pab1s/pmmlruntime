@@ -47,12 +47,15 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -70,7 +73,6 @@ jobs:
       - name: Rust tests and fixtures
         run: |
           cargo test --workspace -- --nocapture
-          cargo test -p pmmlruntime --test all_fixtures -- --nocapture
       - name: Python binding tests
         run: |
           pip install "maturin>=1.7" "numpy>=1.21" "pyarrow>=12" "pytest>=7"
@@ -92,6 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo package -p pmmlruntime
       - name: Publish to crates.io
         if: github.event_name == 'push'
@@ -102,6 +105,7 @@ jobs:
   pypi:
     needs: verify
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -181,6 +185,7 @@ jobs:
   npm-node:
     needs: verify
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -204,6 +209,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('javascript/node/package.json', 'javascript/node/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
       - name: Install the cross linker
         if: matrix.cross
         run: |
@@ -237,6 +248,12 @@ jobs:
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('javascript/node/package.json', 'javascript/node/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
       - uses: actions/download-artifact@v4
         with:
           pattern: node-*
@@ -292,7 +309,15 @@ jobs:
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org
+      - uses: actions/cache@v4
+        id: wasm-pack-cache
+        with:
+          path: ~/.cargo/bin/wasm-pack
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-pack-${{ hashFiles('javascript/web/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-wasm-pack-
       - name: Install wasm-pack
+        if: steps.wasm-pack-cache.outputs.cache-hit != 'true'
         run: |
           curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
       - name: Build the wasm package
@@ -314,6 +339,7 @@ jobs:
   maven:
     needs: verify
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -407,6 +433,7 @@ jobs:
   container:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -421,6 +448,8 @@ jobs:
           context: .
           load: true
           tags: pmmlruntime:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       - name: Smoke test container (score Iris)
         run: |
           printf 'Petal.Length,Petal.Width\n1.4,0.2\n' > bench/smoke-input.csv
@@ -449,10 +478,13 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-  binaries:
+  dist-artifacts:
     needs: verify
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -460,73 +492,27 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
             binary: pmmlruntime
+            lib: libpmmlruntime.so
+            staticlib: libpmmlruntime.a
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
             cross: true
             binary: pmmlruntime
+            lib: libpmmlruntime.so
+            staticlib: libpmmlruntime.a
           - target: x86_64-apple-darwin
             runner: macos-15-intel
             binary: pmmlruntime
+            lib: libpmmlruntime.dylib
+            staticlib: libpmmlruntime.a
           - target: aarch64-apple-darwin
             runner: macos-latest
             binary: pmmlruntime
+            lib: libpmmlruntime.dylib
+            staticlib: libpmmlruntime.a
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             binary: pmmlruntime.exe
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Install the cross linker
-        if: matrix.cross
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-      - name: Build the binary
-        shell: bash
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: |
-          cargo build -p pmmlruntime --release --bin pmmlruntime \
-            --target ${{ matrix.target }}
-      - name: Package the binary tarball
-        shell: bash
-        run: |
-          mkdir -p pkg
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "pkg/${{ matrix.binary }}"
-          tar -czf "pmmlruntime-${{ matrix.target }}.tar.gz" -C pkg "${{ matrix.binary }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: binaries-${{ matrix.target }}
-          path: pmmlruntime-${{ matrix.target }}.tar.gz
-
-  clibs:
-    needs: verify
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-            lib: libpmmlruntime.so
-            staticlib: libpmmlruntime.a
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-latest
-            cross: true
-            lib: libpmmlruntime.so
-            staticlib: libpmmlruntime.a
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            lib: libpmmlruntime.dylib
-            staticlib: libpmmlruntime.a
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-            lib: libpmmlruntime.dylib
-            staticlib: libpmmlruntime.a
-          - target: x86_64-pc-windows-msvc
-            runner: windows-latest
             lib: pmmlruntime.dll
             staticlib: pmmlruntime.lib
     steps:
@@ -539,36 +525,43 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
-      - name: Build the C library
+      - name: Build the binary and C libraries
         shell: bash
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: |
           cargo build -p pmmlruntime --release \
             --target ${{ matrix.target }}
+      - name: Package the binary tarball
+        shell: bash
+        run: |
+          mkdir -p pkg-bin
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "pkg-bin/${{ matrix.binary }}"
+          tar -czf "pmmlruntime-${{ matrix.target }}.tar.gz" -C pkg-bin "${{ matrix.binary }}"
       - name: Package the C library tarball
         shell: bash
         run: |
-          mkdir -p pkg/include pkg/lib
-          cp include/pmml_runtime.h include/pmml_runtime.hpp pkg/include/
-          cp "target/${{ matrix.target }}/release/${{ matrix.lib }}" pkg/lib/
-          cp "target/${{ matrix.target }}/release/${{ matrix.staticlib }}" pkg/lib/
-          tar -czf "libpmmlruntime-${{ matrix.target }}.tar.gz" -C pkg include lib
+          mkdir -p pkg-lib/include pkg-lib/lib
+          cp include/pmml_runtime.h include/pmml_runtime.hpp pkg-lib/include/
+          cp "target/${{ matrix.target }}/release/${{ matrix.lib }}" pkg-lib/lib/
+          cp "target/${{ matrix.target }}/release/${{ matrix.staticlib }}" pkg-lib/lib/
+          tar -czf "libpmmlruntime-${{ matrix.target }}.tar.gz" -C pkg-lib include lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: pmmlruntime-${{ matrix.target }}.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: clibs-${{ matrix.target }}
           path: libpmmlruntime-${{ matrix.target }}.tar.gz
 
   release:
-    needs: [verify, binaries, clibs]
+    needs: [verify, dist-artifacts]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build the C library
-        run: cargo build -p pmmlruntime --release
       - uses: actions/download-artifact@v4
         with:
           pattern: binaries-*
@@ -579,12 +572,10 @@ jobs:
           pattern: clibs-*
           merge-multiple: true
           path: dist
-      - name: Collect headers, libraries, and checksums
+      - name: Collect headers and checksums
         run: |
           mkdir -p dist
           cp include/pmml_runtime.h include/pmml_runtime.hpp dist/
-          cp target/release/libpmmlruntime.so dist/ 2>/dev/null || true
-          cp target/release/libpmmlruntime.a dist/ 2>/dev/null || true
           cd dist
           for f in *; do
             if [ "$f" != "SHA256SUMS" ] && [ -f "$f" ]; then
