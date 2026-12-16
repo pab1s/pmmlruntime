@@ -158,6 +158,17 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
+      # Uploads preserve the python/dist and python/sdist subdirs, so after
+      # the merged download the files sit in dist/dist and dist/sdist.
+      # Flatten them into dist/ itself for the publish action's default
+      # packages-dir.
+      - name: Flatten distributions into dist/
+        shell: bash
+        run: |
+          find dist -type f \( -name '*.whl' -o -name '*.tar.gz' \) -print0 |
+            while IFS= read -r -d '' f; do mv "$f" dist/; done
+          find dist -mindepth 1 -type d -empty -delete
+          ls -la dist
       # Configure the project once at
       # https://pypi.org/manage/project/pmmlruntime/settings/publishing/
       # with workflow cd.yml and environment pypi. For a token instead, drop
@@ -236,6 +247,15 @@ jobs:
         run: |
           npx -y -p @napi-rs/cli napi create-npm-dirs
           npx -y -p @napi-rs/cli napi artifacts --npm-dir npm
+      # Sigstore provenance verification requires repository.url in every
+      # published package.json, including the generated platform packages.
+      - name: Add repository metadata for provenance
+        working-directory: javascript/node
+        shell: bash
+        run: |
+          for f in npm/*/package.json; do
+            node -e 'const fs=require("fs");const f=process.argv[1];const p=JSON.parse(fs.readFileSync(f,"utf8"));p.repository={type:"git",url:"git+https://github.com/pab1s/pmmlruntime.git"};fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$f"
+          done
       - name: Fill in the optional dependencies
         working-directory: javascript/node
         run: |
@@ -278,6 +298,12 @@ jobs:
       - name: Build the wasm package
         working-directory: javascript/web
         run: wasm-pack build --target web --release
+      # Sigstore provenance verification requires repository.url.
+      - name: Add repository metadata for provenance
+        working-directory: javascript/web/pkg
+        shell: bash
+        run: |
+          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.repository={type:"git",url:"git+https://github.com/pab1s/pmmlruntime.git"};fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
       - name: Publish to npm
         if: github.event_name == 'push' && vars.PUBLISH_NPM == 'true'
         working-directory: javascript/web/pkg
@@ -356,11 +382,20 @@ jobs:
           server-password: MAVEN_CENTRAL_PASSWORD
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase: GPG_PASSPHRASE
+      # Without merge-multiple each jni-<platform> artifact lands in its own
+      # directory; rename those to the <os>-<arch> dirs NativeLoader looks
+      # up as classpath resources (/native/<platform>/<lib>). Merging would
+      # flatten all platforms into one directory (same-name libs overwrite).
       - uses: actions/download-artifact@v4
         with:
           pattern: jni-*
-          merge-multiple: true
           path: java/src/main/resources/native
+      - name: Place JNI libraries under their platform directories
+        shell: bash
+        run: |
+          cd java/src/main/resources/native
+          for d in jni-*; do [ -d "$d" ] && mv "$d" "${d#jni-}"; done
+          find . -type f | sort
       - name: Deploy to Maven Central
         if: github.event_name == 'push' && vars.PUBLISH_MAVEN == 'true'
         run: mvn -f java/pom.xml -B -Prelease deploy
