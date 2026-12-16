@@ -2,6 +2,10 @@
   "name": "pmmlruntime-node",
   "version": "0.1.1",
   "description": "PMML 4.4 without the JVM — Node binding over C PmmlApi (like onnxruntime-node)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pab1s/pmmlruntime.git"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
