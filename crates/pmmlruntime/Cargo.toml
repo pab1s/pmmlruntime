@@ -14,6 +14,14 @@ keywords = ["pmml", "scoring", "machine-learning"]
 categories = ["science"]
 include = ["src/**/*", "examples/**/*", "tests/**/*", "Cargo.toml", "../../README.md", "../../LICENSE"]
 
+[lib]
+name = "pmmlruntime"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "pmmlruntime"
+path = "src/bin/pmmlruntime.rs"
+
 [dependencies]
 quick-xml = { workspace = true }
 serde = { workspace = true }
@@ -28,14 +36,13 @@ smallvec = { workspace = true }
 ahash = { workspace = true }
 memchr = { workspace = true }
 parking_lot = { workspace = true }
-arrow = { workspace = true }
+arrow = { workspace = true, features = ["ffi"] }
 rayon = { workspace = true }
 statrs = { workspace = true }
 libm = { workspace = true }
 ndarray = { workspace = true }
 chrono = { workspace = true }
 regex = { workspace = true }
-proptest = { workspace = true }
 pyo3 = { workspace = true, optional = true }
 wide = { workspace = true, optional = true }
 
@@ -43,3 +50,6 @@ wide = { workspace = true, optional = true }
 default = []
 simd = ["dep:wide"]
 python = ["dep:pyo3"]
+
+[dev-dependencies]
+proptest = { workspace = true }

@@ -2326,6 +2326,7 @@ fn parse_norm_continuous(
                             break
                         }
                         Ok(Event::Empty(_)) => break,
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
@@ -2346,6 +2347,7 @@ fn parse_norm_continuous(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -2388,6 +2390,7 @@ fn parse_map_values(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -2423,6 +2426,7 @@ fn parse_map_values(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     cell_buf.clear();
@@ -2439,6 +2443,7 @@ fn parse_map_values(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         row_buf.clear();
@@ -2451,6 +2456,7 @@ fn parse_map_values(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -2472,6 +2478,7 @@ fn parse_map_values(
                                     }
                                 }
                                 Ok(Event::Empty(_)) => {}
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -2492,6 +2499,7 @@ fn parse_map_values(
                                     }
                                 }
                                 Ok(Event::Empty(_)) => {}
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -2510,6 +2518,7 @@ fn parse_map_values(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "MapValues" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -2562,6 +2571,7 @@ fn parse_discretize(
                                         break
                                     }
                                     Ok(Event::Empty(_)) => break,
+                                    Ok(Event::Eof) => break,
                                     _ => {}
                                 }
                                 skip.clear();
@@ -2581,6 +2591,7 @@ fn parse_discretize(
                         {
                             break
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
@@ -2593,6 +2604,7 @@ fn parse_discretize(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "Discretize" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -2625,6 +2637,7 @@ fn parse_apply(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                 args.push(expr);
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "Apply" => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -2684,6 +2697,7 @@ fn parse_expression_from_start(
                     {
                         break
                     }
+                    Ok(Event::Eof) => break,
                     _ => {}
                 }
                 buf.clear();
@@ -2705,6 +2719,7 @@ fn parse_expression_from_start(
                     {
                         break
                     }
+                    Ok(Event::Eof) => break,
                     _ => {}
                 }
                 buf.clear();
@@ -2759,6 +2774,7 @@ fn parse_expression_from_start(
                             break;
                         }
                     }
+                    Ok(Event::Eof) => break,
                     _ => {}
                 }
                 buf.clear();
@@ -2790,6 +2806,7 @@ fn parse_expression_from_start(
                     {
                         break
                     }
+                    Ok(Event::Eof) => break,
                     _ => {}
                 }
                 buf.clear();
@@ -2812,6 +2829,7 @@ fn parse_expression_from_start(
                             break;
                         }
                     }
+                    Ok(Event::Eof) => break,
                     _ => {}
                 }
                 buf.clear();
@@ -2849,6 +2867,7 @@ fn parse_derived_field(
                                     break;
                                 }
                             }
+                            Ok(Event::Eof) => break,
                             _ => {}
                         }
                         inner2.clear();
@@ -2885,6 +2904,7 @@ fn parse_derived_field(
                                     break;
                                 }
                             }
+                            Ok(Event::Eof) => break,
                             _ => {}
                         }
                         inner2.clear();
@@ -2905,6 +2925,7 @@ fn parse_derived_field(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -2953,6 +2974,7 @@ fn parse_define_function(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -2978,6 +3000,7 @@ fn parse_define_function(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -3015,6 +3038,7 @@ fn parse_define_function(
                                                 break;
                                             }
                                         }
+                                        Ok(Event::Eof) => break,
                                         _ => {}
                                     }
                                     inner2.clear();
@@ -3034,6 +3058,7 @@ fn parse_define_function(
                                             break;
                                         }
                                     }
+                                    Ok(Event::Eof) => break,
                                     _ => {}
                                 }
                                 inner2.clear();
@@ -3065,6 +3090,7 @@ fn parse_define_function(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -3114,6 +3140,7 @@ fn parse_transformation_dictionary(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -3133,6 +3160,7 @@ fn parse_transformation_dictionary(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -3145,6 +3173,7 @@ fn parse_transformation_dictionary(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -3168,6 +3197,7 @@ fn parse_local_transformations(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -3287,6 +3317,7 @@ fn parse_targets(reader: &mut quick_xml::Reader<&[u8]>) -> Result<Vec<RawTarget>
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "Targets" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -3413,6 +3444,7 @@ fn parse_node(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Resu
                                     // shouldn't happen, but break
                                     break;
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -3805,6 +3837,7 @@ fn parse_regression_table(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -3897,6 +3930,7 @@ fn parse_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -3940,6 +3974,7 @@ fn parse_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -3957,6 +3992,7 @@ fn parse_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4059,6 +4095,7 @@ fn parse_segment(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> R
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4095,6 +4132,7 @@ fn parse_segment(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> R
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4140,6 +4178,7 @@ fn parse_segment(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> R
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4250,6 +4289,7 @@ fn parse_mining_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4268,6 +4308,7 @@ fn parse_mining_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4296,6 +4337,7 @@ fn parse_mining_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4313,6 +4355,7 @@ fn parse_mining_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4407,6 +4450,7 @@ fn parse_scorecard(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4425,6 +4469,7 @@ fn parse_scorecard(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4449,6 +4494,7 @@ fn parse_scorecard(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4466,6 +4512,7 @@ fn parse_scorecard(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4516,6 +4563,7 @@ fn parse_scorecard(
                                                                     {
                                                                         break
                                                                     }
+                                                                    Ok(Event::Eof) => break,
                                                                     _ => {}
                                                                 }
                                                                 skip.clear();
@@ -4577,6 +4625,7 @@ fn parse_scorecard(
                                                                     {
                                                                         break
                                                                     }
+                                                                    Ok(Event::Eof) => break,
                                                                     _ => {}
                                                                 }
                                                                 cp_buf.clear();
@@ -4593,6 +4642,7 @@ fn parse_scorecard(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     attr_buf.clear();
@@ -4609,6 +4659,7 @@ fn parse_scorecard(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -4626,6 +4677,7 @@ fn parse_scorecard(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4698,6 +4750,7 @@ fn parse_clustering_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4716,6 +4769,7 @@ fn parse_clustering_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4740,6 +4794,7 @@ fn parse_clustering_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4757,6 +4812,7 @@ fn parse_clustering_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4778,6 +4834,7 @@ fn parse_clustering_model(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => {}
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4796,6 +4853,7 @@ fn parse_clustering_model(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4827,6 +4885,7 @@ fn parse_clustering_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -4839,6 +4898,7 @@ fn parse_clustering_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -4915,6 +4975,7 @@ fn parse_naive_bayes_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -4933,6 +4994,7 @@ fn parse_naive_bayes_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5019,6 +5081,7 @@ fn parse_naive_bayes_model(
                                                                     {
                                                                         break
                                                                     }
+                                                                    Ok(Event::Eof) => break,
                                                                     _ => {}
                                                                 }
                                                                 inner4.clear();
@@ -5038,6 +5101,7 @@ fn parse_naive_bayes_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -5117,6 +5181,7 @@ fn parse_naive_bayes_model(
                                                                     {
                                                                         break
                                                                     }
+                                                                    Ok(Event::Eof) => break,
                                                                     _ => {}
                                                                 }
                                                                 inner4.clear();
@@ -5129,6 +5194,7 @@ fn parse_naive_bayes_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -5144,6 +5210,7 @@ fn parse_naive_bayes_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -5294,6 +5361,7 @@ fn parse_naive_bayes_model(
                                                                     {
                                                                         break
                                                                     }
+                                                                    Ok(Event::Eof) => break,
                                                                     _ => {}
                                                                 }
                                                                 inner4.clear();
@@ -5306,6 +5374,7 @@ fn parse_naive_bayes_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -5322,6 +5391,7 @@ fn parse_naive_bayes_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -5333,6 +5403,7 @@ fn parse_naive_bayes_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5372,6 +5443,7 @@ fn parse_naive_bayes_model(
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
@@ -5384,6 +5456,7 @@ fn parse_naive_bayes_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -5395,6 +5468,7 @@ fn parse_naive_bayes_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5468,6 +5542,7 @@ fn parse_nearest_neighbor_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -5486,6 +5561,7 @@ fn parse_nearest_neighbor_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5521,6 +5597,7 @@ fn parse_nearest_neighbor_model(
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
@@ -5543,6 +5620,7 @@ fn parse_nearest_neighbor_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -5603,6 +5681,7 @@ fn parse_nearest_neighbor_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     row_buf.clear();
@@ -5617,6 +5696,7 @@ fn parse_nearest_neighbor_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -5680,6 +5760,7 @@ fn parse_nearest_neighbor_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -5696,6 +5777,7 @@ fn parse_nearest_neighbor_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5720,6 +5802,7 @@ fn parse_nearest_neighbor_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -5737,6 +5820,7 @@ fn parse_nearest_neighbor_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5813,6 +5897,7 @@ fn parse_general_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -5831,6 +5916,7 @@ fn parse_general_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5854,6 +5940,7 @@ fn parse_general_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -5871,6 +5958,7 @@ fn parse_general_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -5927,6 +6015,7 @@ fn parse_general_regression_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -5980,6 +6069,7 @@ fn parse_general_regression_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -5991,6 +6081,7 @@ fn parse_general_regression_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6008,6 +6099,7 @@ fn parse_general_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6030,6 +6122,7 @@ fn parse_general_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -6046,6 +6139,7 @@ fn parse_general_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6076,6 +6170,7 @@ fn parse_general_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -6100,6 +6195,7 @@ fn parse_general_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6131,6 +6227,7 @@ fn parse_general_regression_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -6156,6 +6253,7 @@ fn parse_general_regression_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6232,6 +6330,7 @@ fn parse_support_vector_machine_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -6250,6 +6349,7 @@ fn parse_support_vector_machine_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6267,6 +6367,7 @@ fn parse_support_vector_machine_model(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6299,6 +6400,7 @@ fn parse_support_vector_machine_model(
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
@@ -6318,6 +6420,7 @@ fn parse_support_vector_machine_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6421,6 +6524,7 @@ fn parse_support_vector_machine_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -6457,6 +6561,7 @@ fn parse_support_vector_machine_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     txt_buf.clear();
@@ -6468,6 +6573,7 @@ fn parse_support_vector_machine_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6480,6 +6586,7 @@ fn parse_support_vector_machine_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6518,6 +6625,7 @@ fn parse_support_vector_machine_model(
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
@@ -6540,6 +6648,7 @@ fn parse_support_vector_machine_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6571,6 +6680,7 @@ fn parse_support_vector_machine_model(
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
@@ -6591,6 +6701,7 @@ fn parse_support_vector_machine_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6602,6 +6713,7 @@ fn parse_support_vector_machine_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6679,6 +6791,7 @@ fn parse_neural_network(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -6697,6 +6810,7 @@ fn parse_neural_network(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6753,6 +6867,7 @@ fn parse_neural_network(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -6764,6 +6879,7 @@ fn parse_neural_network(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6776,6 +6892,7 @@ fn parse_neural_network(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6817,6 +6934,7 @@ fn parse_neural_network(
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
@@ -6838,6 +6956,7 @@ fn parse_neural_network(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -6850,6 +6969,7 @@ fn parse_neural_network(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6924,6 +7044,7 @@ fn parse_association_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -6942,6 +7063,7 @@ fn parse_association_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6960,6 +7082,7 @@ fn parse_association_model(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -6985,6 +7108,7 @@ fn parse_association_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -7001,6 +7125,7 @@ fn parse_association_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7036,6 +7161,7 @@ fn parse_association_model(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7132,6 +7258,7 @@ fn parse_rule_set_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -7150,6 +7277,7 @@ fn parse_rule_set_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7206,6 +7334,7 @@ fn parse_rule_set_model(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner3.clear();
@@ -7231,6 +7360,7 @@ fn parse_rule_set_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner2.clear();
@@ -7247,6 +7377,7 @@ fn parse_rule_set_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7364,6 +7495,7 @@ fn parse_anomaly_detection_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -7382,6 +7514,7 @@ fn parse_anomaly_detection_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7406,6 +7539,7 @@ fn parse_anomaly_detection_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -7423,6 +7557,7 @@ fn parse_anomaly_detection_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7690,6 +7825,7 @@ fn parse_count_table(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7726,6 +7862,7 @@ fn parse_count_table(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -7750,6 +7887,7 @@ fn parse_count_table(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7776,6 +7914,7 @@ fn parse_count_table(
                                     }
                                 }
                                 Ok(Event::Empty(_)) => {}
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -7884,6 +8023,7 @@ fn parse_test_distributions(
                                                         break
                                                     }
                                                     Ok(Event::Empty(_)) => break,
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 skip.clear();
@@ -7910,6 +8050,7 @@ fn parse_test_distributions(
                                                                 {
                                                                     break
                                                                 }
+                                                                Ok(Event::Eof) => break,
                                                                 _ => {}
                                                             }
                                                             s2.clear();
@@ -7932,6 +8073,7 @@ fn parse_test_distributions(
                                                         // Baseline ends after FieldRefs; outer assignment handles it
                                                         break;
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {
                                                         // peek whether next is End Baseline by checking buffer? simplified
                                                         // if we haven't seen End, continue
@@ -7970,6 +8112,7 @@ fn parse_test_distributions(
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 skip.clear();
@@ -8066,6 +8209,7 @@ fn parse_test_distributions(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8149,6 +8293,7 @@ fn parse_test_distributions(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8171,6 +8316,7 @@ fn parse_test_distributions(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8247,6 +8393,7 @@ fn parse_baseline_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -8265,6 +8412,7 @@ fn parse_baseline_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8289,6 +8437,7 @@ fn parse_baseline_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -8306,6 +8455,7 @@ fn parse_baseline_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8334,6 +8484,7 @@ fn parse_baseline_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -8375,6 +8526,7 @@ fn parse_baseline_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8407,6 +8559,7 @@ fn parse_baseline_model(
                                         }
                                     }
                                     Ok(Event::Empty(_)) => {}
+                                    Ok(Event::Eof) => break,
                                     _ => {}
                                 }
                                 inner.clear();
@@ -8571,6 +8724,7 @@ fn parse_training_instances(
                                                             }
                                                             break;
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     cell_buf.clear();
@@ -8586,6 +8740,7 @@ fn parse_training_instances(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         row_buf.clear();
@@ -8600,6 +8755,7 @@ fn parse_training_instances(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -8616,6 +8772,7 @@ fn parse_training_instances(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -8819,6 +8976,7 @@ fn parse_gaussian_process_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -8836,6 +8994,7 @@ fn parse_gaussian_process_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -9288,6 +9447,7 @@ fn parse_text_corpus(reader: &mut quick_xml::Reader<&[u8]>) -> Result<Vec<RawTex
                                                 break;
                                             }
                                         }
+                                        Ok(Event::Eof) => break,
                                         _ => {}
                                     }
                                     tmp.clear();
@@ -9396,6 +9556,7 @@ fn parse_document_term_matrix(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         tmp.clear();
@@ -9536,6 +9697,7 @@ fn parse_text_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -9579,6 +9741,7 @@ fn parse_text_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -9596,6 +9759,7 @@ fn parse_text_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner.clear();
@@ -9691,6 +9855,7 @@ fn parse_text_model(
                                                 }
                                             }
                                             Ok(Event::Empty(_)) => {}
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -9976,6 +10141,7 @@ fn parse_time_cycle(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "TimeCycle" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10010,6 +10176,7 @@ fn parse_time_exception(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10060,6 +10227,7 @@ fn parse_time_anchor(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10079,6 +10247,7 @@ fn parse_time_anchor(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10101,6 +10270,7 @@ fn parse_time_anchor(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "TimeAnchor" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10158,6 +10328,7 @@ fn parse_time_series_inner(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10184,6 +10355,7 @@ fn parse_time_series_inner(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10203,6 +10375,7 @@ fn parse_time_series_inner(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10230,6 +10403,7 @@ fn parse_time_series_inner(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "TimeSeries" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10280,6 +10454,7 @@ fn parse_level(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                     break;
                                 }
                             }
+                            Ok(Event::Eof) => break,
                             _ => {}
                         }
                         inner2.clear();
@@ -10365,6 +10540,7 @@ fn parse_seasonality_exposmooth(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10408,6 +10584,7 @@ fn parse_exponential_smoothing(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10444,6 +10621,7 @@ fn parse_exponential_smoothing(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10473,6 +10651,7 @@ fn parse_exponential_smoothing(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10492,6 +10671,7 @@ fn parse_exponential_smoothing(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10530,6 +10710,7 @@ fn parse_exponential_smoothing(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10572,12 +10753,14 @@ fn parse_ar_inner(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> 
                                 break;
                             }
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
                 }
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "AR" => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10609,6 +10792,7 @@ fn parse_ma_inner(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> 
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10630,6 +10814,7 @@ fn parse_ma_inner(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> 
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10651,6 +10836,7 @@ fn parse_ma_inner(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> 
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10670,6 +10856,7 @@ fn parse_ma_inner(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> 
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10678,6 +10865,7 @@ fn parse_ma_inner(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> 
                 }
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "MA" => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10730,6 +10918,7 @@ fn parse_nonseasonal_component(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10749,6 +10938,7 @@ fn parse_nonseasonal_component(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10761,6 +10951,7 @@ fn parse_nonseasonal_component(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10812,6 +11003,7 @@ fn parse_seasonal_component(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10831,6 +11023,7 @@ fn parse_seasonal_component(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10843,6 +11036,7 @@ fn parse_seasonal_component(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10875,6 +11069,7 @@ fn parse_nonseasonal_factor(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10904,6 +11099,7 @@ fn parse_seasonal_factor(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -10947,6 +11143,7 @@ fn parse_numerator(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10966,6 +11163,7 @@ fn parse_numerator(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -10976,6 +11174,7 @@ fn parse_numerator(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "Numerator" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11019,6 +11218,7 @@ fn parse_denominator(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11038,6 +11238,7 @@ fn parse_denominator(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11050,6 +11251,7 @@ fn parse_denominator(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11109,6 +11311,7 @@ fn parse_regressor_values(
                                                         {
                                                             break
                                                         }
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     inner4.clear();
@@ -11125,6 +11328,7 @@ fn parse_regressor_values(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner3.clear();
@@ -11137,6 +11341,7 @@ fn parse_regressor_values(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11158,6 +11363,7 @@ fn parse_regressor_values(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11179,6 +11385,7 @@ fn parse_regressor_values(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11198,6 +11405,7 @@ fn parse_regressor_values(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11210,6 +11418,7 @@ fn parse_regressor_values(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11263,6 +11472,7 @@ fn parse_dynamic_regressor(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11282,6 +11492,7 @@ fn parse_dynamic_regressor(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11294,6 +11505,7 @@ fn parse_dynamic_regressor(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11365,7 +11577,7 @@ fn parse_maximum_likelihood_stat(
                                                                     let mut txt = String::new();
                                                                     let mut inner5 = Vec::new();
                                                                     loop {
-                                                                        match reader.read_event_into(&mut inner5){ Ok(Event::Text(t))=>txt.push_str(&t.unescape().unwrap_or_default()), Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="MatCell"=>break, _=>{}}
+                                                                        match reader.read_event_into(&mut inner5){ Ok(Event::Text(t))=>txt.push_str(&t.unescape().unwrap_or_default()), Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="MatCell"=>break, Ok(Event::Eof)=>break,_=>{}}
                                                                         inner5.clear();
                                                                     }
                                                                     // we ignore matrix cell parsing for stub
@@ -11390,6 +11602,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11415,6 +11628,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11441,6 +11655,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11463,6 +11678,7 @@ fn parse_maximum_likelihood_stat(
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11476,6 +11692,7 @@ fn parse_maximum_likelihood_stat(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11517,6 +11734,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11543,6 +11761,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11605,6 +11824,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11631,6 +11851,7 @@ fn parse_maximum_likelihood_stat(
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11653,6 +11874,7 @@ fn parse_maximum_likelihood_stat(
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11666,6 +11888,7 @@ fn parse_maximum_likelihood_stat(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11691,6 +11914,7 @@ fn parse_maximum_likelihood_stat(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11703,6 +11927,7 @@ fn parse_maximum_likelihood_stat(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11747,11 +11972,13 @@ fn parse_outlier_effect(
                                 break;
                             }
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
                 }
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11812,6 +12039,7 @@ fn parse_arima(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11831,6 +12059,7 @@ fn parse_arima(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11839,6 +12068,7 @@ fn parse_arima(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                 }
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "ARIMA" => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -11904,6 +12134,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11925,6 +12156,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -11938,6 +12170,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -11983,7 +12216,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                                 let mut arr = Vec::new();
                                                                 let mut inner4 = Vec::new();
                                                                 loop {
-                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="Residuals"=>break,_=>{}}
+                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="Residuals"=>break,Ok(Event::Eof)=>break,_=>{}}
                                                                     inner4.clear();
                                                                 }
                                                                 residuals = Some(RawResiduals {
@@ -11994,7 +12227,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                                 let mut arr = Vec::new();
                                                                 let mut inner4 = Vec::new();
                                                                 loop {
-                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="MACoefficients"=>break,_=>{}}
+                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="MACoefficients"=>break,Ok(Event::Eof)=>break,_=>{}}
                                                                     inner4.clear();
                                                                 }
                                                                 ma_coeff =
@@ -12016,6 +12249,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                                             d -= 1;
                                                                             if d==0 && String::from_utf8_lossy(end.name().as_ref())==tt{break;}
                                                                         }
+                                                                        Ok(Event::Eof) => break,
                                                                         _ => {}
                                                                     }
                                                                     inner4.clear();
@@ -12030,6 +12264,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -12053,7 +12288,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                                 let mut arr = Vec::new();
                                                                 let mut inner4 = Vec::new();
                                                                 loop {
-                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="PastVariances"=>break,_=>{}}
+                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="PastVariances"=>break,Ok(Event::Eof)=>break,_=>{}}
                                                                     inner4.clear();
                                                                 }
                                                                 past_variances =
@@ -12065,7 +12300,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                                 let mut arr = Vec::new();
                                                                 let mut inner4 = Vec::new();
                                                                 loop {
-                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="MACoefficients"=>break,_=>{}}
+                                                                    match reader.read_event_into(&mut inner4){ Ok(Event::Start(arr_e)) if tag_name(&arr_e)=="Array"=>{let vals=collect_real_array_text(reader,&arr_e)?; arr=vals;} Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref())=="MACoefficients"=>break,Ok(Event::Eof)=>break,_=>{}}
                                                                     inner4.clear();
                                                                 }
                                                                 ma_coeff =
@@ -12087,6 +12322,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                                             d -= 1;
                                                                             if d==0 && String::from_utf8_lossy(end.name().as_ref())==tt{break;}
                                                                         }
+                                                                        Ok(Event::Eof) => break,
                                                                         _ => {}
                                                                     }
                                                                     inner4.clear();
@@ -12101,6 +12337,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                     {
                                                         break
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -12126,6 +12363,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 inner3.clear();
@@ -12139,6 +12377,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12166,6 +12405,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12185,6 +12425,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12193,6 +12434,7 @@ fn parse_garch(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Res
                 }
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "GARCH" => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -12242,6 +12484,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12268,6 +12511,7 @@ fn parse_state_space_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner3.clear();
@@ -12280,6 +12524,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12306,6 +12551,7 @@ fn parse_state_space_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner3.clear();
@@ -12318,6 +12564,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12340,6 +12587,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12366,6 +12614,7 @@ fn parse_state_space_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner3.clear();
@@ -12378,6 +12627,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12405,6 +12655,7 @@ fn parse_state_space_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner3.clear();
@@ -12417,6 +12668,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12444,6 +12696,7 @@ fn parse_state_space_model(
                                             {
                                                 break
                                             }
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         inner3.clear();
@@ -12456,6 +12709,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12480,6 +12734,7 @@ fn parse_state_space_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12508,6 +12763,7 @@ fn parse_state_space_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12527,6 +12783,7 @@ fn parse_state_space_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12539,6 +12796,7 @@ fn parse_state_space_model(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -12603,6 +12861,7 @@ fn parse_time_series_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -12619,6 +12878,7 @@ fn parse_time_series_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12641,6 +12901,7 @@ fn parse_time_series_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -12656,6 +12917,7 @@ fn parse_time_series_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12683,6 +12945,7 @@ fn parse_time_series_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -12724,6 +12987,7 @@ fn parse_time_series_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12752,6 +13016,7 @@ fn parse_time_series_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12779,6 +13044,7 @@ fn parse_time_series_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12806,6 +13072,7 @@ fn parse_time_series_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -12829,6 +13096,7 @@ fn parse_time_series_model(
                                             break;
                                         }
                                     }
+                                    Ok(Event::Eof) => break,
                                     _ => {}
                                 }
                                 inner2.clear();
@@ -12939,11 +13207,13 @@ fn parse_constraints(
                                 break;
                             }
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
                 }
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13037,6 +13307,7 @@ fn parse_delimiter(
                                 break;
                             }
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
@@ -13046,6 +13317,7 @@ fn parse_delimiter(
                 break
             }
             Ok(Event::Empty(_)) => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13076,6 +13348,7 @@ fn parse_time(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Resu
                                 break;
                             }
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
@@ -13083,6 +13356,7 @@ fn parse_time(reader: &mut quick_xml::Reader<&[u8]>, start: &BytesStart) -> Resu
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "Time" => break,
             Ok(Event::Empty(_)) => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13118,6 +13392,7 @@ fn parse_set_reference(
                                 break;
                             }
                         }
+                        Ok(Event::Eof) => break,
                         _ => {}
                     }
                     inner2.clear();
@@ -13129,6 +13404,7 @@ fn parse_set_reference(
                 break
             }
             Ok(Event::Empty(_)) => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13170,6 +13446,7 @@ fn parse_sequence(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13220,6 +13497,7 @@ fn parse_sequence(
                                                             break;
                                                         }
                                                     }
+                                                    Ok(Event::Eof) => break,
                                                     _ => {}
                                                 }
                                                 skip.clear();
@@ -13244,6 +13522,7 @@ fn parse_sequence(
                                     // Should not break here; sequence ended without SetReference
                                     break;
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13274,6 +13553,7 @@ fn parse_sequence(
                                     }
                                 }
                                 Ok(Event::Empty(_)) => {}
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -13299,6 +13579,7 @@ fn parse_sequence(
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == "Sequence" => {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13359,6 +13640,7 @@ fn parse_sequence_rule(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13382,6 +13664,7 @@ fn parse_sequence_rule(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -13398,6 +13681,7 @@ fn parse_sequence_rule(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13434,6 +13718,7 @@ fn parse_sequence_rule(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -13450,6 +13735,7 @@ fn parse_sequence_rule(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13470,6 +13756,7 @@ fn parse_sequence_rule(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -13498,6 +13785,7 @@ fn parse_sequence_rule(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13575,6 +13863,7 @@ fn parse_sequence_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -13591,6 +13880,7 @@ fn parse_sequence_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13613,6 +13903,7 @@ fn parse_sequence_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -13628,6 +13919,7 @@ fn parse_sequence_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13655,6 +13947,7 @@ fn parse_sequence_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -13696,6 +13989,7 @@ fn parse_sequence_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13721,6 +14015,7 @@ fn parse_sequence_model(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -13748,6 +14043,7 @@ fn parse_sequence_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -13765,6 +14061,7 @@ fn parse_sequence_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13801,6 +14098,7 @@ fn parse_sequence_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -13824,6 +14122,7 @@ fn parse_sequence_model(
                                             break;
                                         }
                                     }
+                                    Ok(Event::Eof) => break,
                                     _ => {}
                                 }
                                 inner2.clear();
@@ -13882,6 +14181,7 @@ fn parse_sequence_model(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -13948,6 +14248,7 @@ fn parse_expression_inside(
                                     break;
                                 }
                             }
+                            Ok(Event::Eof) => break,
                             _ => {}
                         }
                         inner2.clear();
@@ -13966,6 +14267,7 @@ fn parse_expression_inside(
                                     break;
                                 }
                             }
+                            Ok(Event::Eof) => break,
                             _ => {}
                         }
                         skip.clear();
@@ -14036,6 +14338,7 @@ fn parse_bayesian_continuous_distribution(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14055,6 +14358,7 @@ fn parse_bayesian_continuous_distribution(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -14063,6 +14367,7 @@ fn parse_bayesian_continuous_distribution(
                 }
             }
             Ok(Event::End(end)) if String::from_utf8_lossy(end.name().as_ref()) == tag => break,
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -14153,6 +14458,7 @@ fn parse_discrete_conditional_probability(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -14175,6 +14481,7 @@ fn parse_discrete_conditional_probability(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -14196,6 +14503,7 @@ fn parse_discrete_conditional_probability(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14224,6 +14532,7 @@ fn parse_discrete_conditional_probability(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -14262,6 +14571,7 @@ fn parse_continuous_conditional_probability(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -14305,6 +14615,7 @@ fn parse_continuous_conditional_probability(
                                                         break;
                                                     }
                                                 }
+                                                Ok(Event::Eof) => break,
                                                 _ => {}
                                             }
                                             skip.clear();
@@ -14325,6 +14636,7 @@ fn parse_continuous_conditional_probability(
                                                         break;
                                                     }
                                                 }
+                                                Ok(Event::Eof) => break,
                                                 _ => {}
                                             }
                                             skip.clear();
@@ -14337,6 +14649,7 @@ fn parse_continuous_conditional_probability(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14360,6 +14673,7 @@ fn parse_continuous_conditional_probability(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14382,6 +14696,7 @@ fn parse_continuous_conditional_probability(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -14428,6 +14743,7 @@ fn parse_discrete_node(
                                     break
                                 }
                                 Ok(Event::Empty(_)) => break,
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             skip.clear();
@@ -14453,6 +14769,7 @@ fn parse_discrete_node(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14486,6 +14803,7 @@ fn parse_discrete_node(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -14554,6 +14872,7 @@ fn parse_continuous_node(
                                                         break;
                                                     }
                                                 }
+                                                Ok(Event::Eof) => break,
                                                 _ => {}
                                             }
                                             skip.clear();
@@ -14574,6 +14893,7 @@ fn parse_continuous_node(
                                                         break;
                                                     }
                                                 }
+                                                Ok(Event::Eof) => break,
                                                 _ => {}
                                             }
                                             skip.clear();
@@ -14586,6 +14906,7 @@ fn parse_continuous_node(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14613,6 +14934,7 @@ fn parse_continuous_node(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14639,6 +14961,7 @@ fn parse_continuous_node(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -14692,6 +15015,7 @@ fn parse_bayesian_network_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -14708,6 +15032,7 @@ fn parse_bayesian_network_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14730,6 +15055,7 @@ fn parse_bayesian_network_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -14745,6 +15071,7 @@ fn parse_bayesian_network_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14772,6 +15099,7 @@ fn parse_bayesian_network_model(
                                                 break
                                             }
                                             Ok(Event::Empty(_)) => break,
+                                            Ok(Event::Eof) => break,
                                             _ => {}
                                         }
                                         skip.clear();
@@ -14813,6 +15141,7 @@ fn parse_bayesian_network_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14850,6 +15179,7 @@ fn parse_bayesian_network_model(
                                                         break;
                                                     }
                                                 }
+                                                Ok(Event::Eof) => break,
                                                 _ => {}
                                             }
                                             skip.clear();
@@ -14870,6 +15200,7 @@ fn parse_bayesian_network_model(
                                                         break;
                                                     }
                                                 }
+                                                Ok(Event::Eof) => break,
                                                 _ => {}
                                             }
                                             skip.clear();
@@ -14882,6 +15213,7 @@ fn parse_bayesian_network_model(
                                 {
                                     break
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14902,6 +15234,7 @@ fn parse_bayesian_network_model(
                                         break;
                                     }
                                 }
+                                Ok(Event::Eof) => break,
                                 _ => {}
                             }
                             inner2.clear();
@@ -14925,6 +15258,7 @@ fn parse_bayesian_network_model(
                                             break;
                                         }
                                     }
+                                    Ok(Event::Eof) => break,
                                     _ => {}
                                 }
                                 inner2.clear();
@@ -14944,6 +15278,7 @@ fn parse_bayesian_network_model(
             {
                 break
             }
+            Ok(Event::Eof) => break,
             _ => {}
         }
         buf.clear();
@@ -15110,6 +15445,7 @@ pub fn unmarshal(bytes: &[u8]) -> Result<RawPmml> {
                                                             break
                                                         }
                                                         Ok(Event::Empty(_)) => break,
+                                                        Ok(Event::Eof) => break,
                                                         _ => {}
                                                     }
                                                     skip.clear();
