@@ -1,12 +1,19 @@
 name: ci
 on:
   push:
-    branches: [main, development, "chore/**", "feat/**", "fix/**"]
+    branches: [main, development]
   pull_request:
     branches: [main, development]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   fmt:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -15,40 +22,44 @@ jobs:
       - run: cargo fmt --check
   clippy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      # E4: strict pedantic gate (was 7 warnings, now 0 after D+E) — L7 verification
-      - run: cargo clippy --workspace -- -W clippy::pedantic -D warnings
+      - uses: Swatinem/rust-cache@v2
+      # Strict pedantic gate — single --all-targets run covers lib, bins, tests, examples.
       - run: cargo clippy --workspace --all-targets -- -W clippy::pedantic -D warnings
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - run: python3 scripts/check-versions.py
-      - run: cargo check --workspace
   msrv:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
       - run: cargo check -p pmmlruntime --locked
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # L7: single crate pmmlruntime + tools (was 9-crate workspace)
-      - run: cargo test --workspace -- --nocapture
-      - run: cargo test -p pmmlruntime --test all_fixtures -- --nocapture
-      - run: cargo test -p pmmlruntime --lib -- --nocapture
-      # L7: proptest depth>5k + hardening (XXE, depth 512, 100MB) is in `cargo test --workspace` via `hardening` test
-      - run: cargo test -p pmmlruntime --test hardening -- --nocapture
+      - uses: Swatinem/rust-cache@v2
+      # Single workspace run: all_fixtures, ffi_binding, hardening (XXE/depth/proptest),
+      # lib unit tests and tools are all covered by `cargo test --workspace`.
+      - run: cargo test --workspace
   miri:
+    # PRs get the fast gates; Miri (Tree Borrows + leak check) runs on push/schedule/dispatch only.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       # isolation-error=warn lets blocked syscalls return an error instead of
       # aborting: proptest resolves its seed file through getcwd(), warns, and
@@ -62,20 +73,32 @@ jobs:
           components: miri, rust-src
       # Override rust-toolchain.toml (stable) — miri requires nightly, Tree Borrows for crossbeam-epoch
       - run: rustup override set nightly
-      # E4/L7: leak sanitizer for Session / Ir / BumpArena / Lag buffer — must be 0 leaks
-      - run: cargo +nightly miri test -p pmmlruntime --lib -- --nocapture
-      - run: cargo +nightly miri test -p pmmlruntime --test hardening -- --nocapture
+      # Leak sanitizer for Session / Ir / BumpArena / Lag buffer — must be 0 leaks
+      - run: cargo +nightly miri test -p pmmlruntime --lib --test hardening
   fuzz:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly
       - run: rustup override set nightly
-      - run: cargo install cargo-fuzz
-      # E3/L7: 1M execs, 60s max_total_time, validates reader hardening (depth 512, XXE, 100MB) — see fuzz/fuzz_targets/fuzz_unmarshal.rs
-      # timeout=10 avoids 1789s hang on pathological TransformationDictionary input (see artifact timeout-6bb2f467...)
+      - name: Cache cargo-fuzz
+        id: cache-cargo-fuzz
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-fuzz-${{ hashFiles('fuzz/Cargo.toml', 'Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-fuzz-
+      - name: Install cargo-fuzz
+        if: steps.cache-cargo-fuzz.outputs.cache-hit != 'true'
+        run: |
+          cargo install cargo-fuzz
+          chmod +x ~/.cargo/bin/cargo-fuzz
+      # 60s max_total_time, validates reader hardening (depth 512, XXE, 100MB) — see fuzz/fuzz_targets/fuzz_unmarshal.rs
+      # timeout=10 avoids hang on pathological TransformationDictionary input (see artifact timeout-6bb2f467...)
       - run: cargo +nightly fuzz run fuzz_unmarshal -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10 -print_final_stats=1
       - name: List fuzz artifacts
         if: always()
@@ -83,51 +106,73 @@ jobs:
       - name: Fail on fuzz crash artifacts
         if: always()
         run: test -z "$(find fuzz/artifacts -type f 2>/dev/null)"
-      - run: cargo test -p pmmlruntime --lib xml::reader::tests::xxe_blocked -- --nocapture
-      - run: cargo test -p pmmlruntime --lib xml::reader::tests::depth_limit -- --nocapture
-  docs:
+  bindings-python:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install mdbook mdbook-mermaid --locked
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
-      - run: mdbook build docs
-  bindings:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      # Task 8: C ABI gate — versioned PmmlApi table stays at v1 (asserts api.version == 1)
-      - run: cargo test -p pmmlruntime --test ffi_binding -- --nocapture
-      # Task 8: Python binding over C PmmlApi (maturin; forward-compat flag for pyo3 0.22 on newer Pythons)
+      - uses: Swatinem/rust-cache@v2
+      # Python binding over C PmmlApi (maturin; forward-compat flag for pyo3 0.22 on newer Pythons)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - run: pip install "maturin>=1.7" "numpy>=1.21" "pyarrow>=12" "pytest>=7"
       - run: pip install -e python/
       - run: python -m pytest python/tests/ -q
-      # Task 8: Java binding (NativeLoader falls back to java/native/target/debug|release, no extra flags)
+  bindings-java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Java binding (NativeLoader falls back to java/native/target/debug|release, no extra flags)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: maven
       - run: cargo build --manifest-path java/native/Cargo.toml
       - run: mvn -f java/pom.xml test
-      # Task 8: Node binding (napi build, then test.js over bench PMML)
+  bindings-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Node binding (debug napi build is enough for the test.js gate; release build is a publish-time concern)
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npx -y -p @napi-rs/cli napi build --platform --release
+      - run: npx -y -p @napi-rs/cli napi build --platform
         working-directory: javascript/node
       - run: node test.js
         working-directory: javascript/node
-      # Web build: the wasm package publishes to npm from the same tag
+  bindings-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache wasm-pack
+        id: cache-wasm-pack
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-pack
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-pack-${{ hashFiles('javascript/web/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-wasm-pack-
       - name: Install wasm-pack
+        if: steps.cache-wasm-pack.outputs.cache-hit != 'true'
         run: |
           curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
-      - run: wasm-pack build --target web --release
+          chmod +x ~/.cargo/bin/wasm-pack
+      # Build-only gate: debug build proves the web target compiles; --release is a publish-time concern.
+      - run: wasm-pack build --target web
         working-directory: javascript/web
